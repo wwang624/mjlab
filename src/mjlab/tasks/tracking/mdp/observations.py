@@ -7,6 +7,7 @@ import torch
 from mjlab.utils.lab_api.math import (
   matrix_from_quat,
   subtract_frame_transforms,
+  quat_rotate_inverse
 )
 
 from .commands import MotionCommand
@@ -67,3 +68,13 @@ def robot_body_ori_b(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
   )
   mat = matrix_from_quat(ori_b)
   return mat[..., :2].reshape(mat.shape[0], -1)
+
+
+def robot_anchor_projected_gravity(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+    """返回机器人锚点坐标系下的重力向量（仅反映垂直姿态，不含水平朝向）"""
+    command = cast(MotionCommand, env.command_manager.get_term(command_name))
+    # 世界坐标系中的重力向量（通常为 [0, 0, -9.81] 或 [0, 0, -1] 单位向量）
+    gravity_w = torch.tensor([0.0, 0.0, -1.0], device=env.device).repeat(env.num_envs, 1)
+    # 将重力向量旋转到机器人锚点坐标系下
+    gravity_b = quat_rotate_inverse(command.robot_anchor_quat_w, gravity_w)
+    return gravity_b  # 形状为 (num_envs, 3)，反映机器人相对于重力的倾斜程度

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, cast
 import torch
 
 from mjlab.sensor import ContactSensor
-from mjlab.utils.lab_api.math import quat_error_magnitude
+from mjlab.utils.lab_api.math import quat_error_magnitude, quat_rotate_inverse
 
 from .commands import MotionCommand
 
@@ -118,3 +118,17 @@ def self_collision_cost(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tenso
   sensor: ContactSensor = env.scene[sensor_name]
   assert sensor.data.found is not None
   return sensor.data.found.squeeze(-1)
+
+
+def anchor_gravity_alignment_reward(env: ManagerBasedRlEnv, command_name: str, std: float) -> torch.Tensor:
+    """奖励机器人锚点坐标系下重力向量与垂直方向的对齐（仅关心是否站稳，不关心水平朝向）"""
+    command = cast(MotionCommand, env.command_manager.get_term(command_name))
+    # 世界坐标系重力向量（单位向量）
+    gravity_w = torch.tensor([0.0, 0.0, -1.0], device=env.device).repeat(env.num_envs, 1)
+    # 机器人坐标系下的重力向量
+    gravity_b = quat_rotate_inverse(command.robot_anchor_quat_w, gravity_w)
+    # 期望的机器人坐标系重力向量（垂直向下：[0, 0, -1]）
+    desired_gravity_b = torch.tensor([0.0, 0.0, -1.0], device=env.device).repeat(env.num_envs, 1)
+    # 计算重力向量对齐误差（仅关心垂直方向是否稳定）
+    error = torch.sum(torch.square(gravity_b - desired_gravity_b), dim=-1)
+    return torch.exp(-error / std**2)  # 误差越小，奖励越高

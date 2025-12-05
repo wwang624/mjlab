@@ -10,11 +10,13 @@ from mjlab.managers.manager_term_config import ObservationGroupCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.tasks.tracking.tracking_env_cfg import make_tracking_env_cfg
-
+from mjlab.managers.manager_term_config import ObservationTermCfg, RewardTermCfg
+from mjlab.tasks.tracking import mdp
 
 def unitree_g1_flat_tracking_env_cfg(
   has_state_estimation: bool = True,
   play: bool = False,
+  has_obs_ori: bool = True
 ) -> ManagerBasedRlEnvCfg:
   """Create Unitree G1 flat terrain tracking configuration."""
   cfg = make_tracking_env_cfg()
@@ -77,8 +79,35 @@ def unitree_g1_flat_tracking_env_cfg(
       for k, v in cfg.observations["policy"].terms.items()
       if k not in ["motion_anchor_pos_b", "base_lin_vel"]
     }
+    new_critic_terms = {
+      k: v
+      for k, v in cfg.observations["critic"].terms.items()
+    }
+    if not has_obs_ori:
+      new_policy_terms = {
+      k: v
+      for k, v in new_policy_terms.items()
+      if k not in ["motion_anchor_ori_b"]
+      }
+      
+      new_policy_terms["robot_anchor_gravity"] = ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
+      new_critic_terms["robot_anchor_gravity"] = ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
+
+      cfg.rewards["motion_global_root_ori"].weight = 0.0
+      cfg.rewards["anchor_gravity_alignment"] = RewardTermCfg(
+            func=mdp.anchor_gravity_alignment_reward,
+            params={"command_name": "motion", "std": 0.1},  # std 可根据需要调整
+            weight=1.0  # 权重根据重要性设置
+        )
+
+      
     cfg.observations["policy"] = ObservationGroupCfg(
       terms=new_policy_terms,
+      concatenate_terms=True,
+      enable_corruption=True,
+    )
+    cfg.observations["critic"] = ObservationGroupCfg(
+      terms=new_critic_terms,
       concatenate_terms=True,
       enable_corruption=True,
     )

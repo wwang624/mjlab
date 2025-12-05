@@ -77,6 +77,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
       func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.5, n_max=0.5)
     ),
     "actions": ObservationTermCfg(func=mdp.last_action),
+    # "robot_anchor_gravity": ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
   }
 
   critic_terms = {
@@ -104,6 +105,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
     "joint_pos": ObservationTermCfg(func=mdp.joint_pos_rel),
     "joint_vel": ObservationTermCfg(func=mdp.joint_vel_rel),
     "actions": ObservationTermCfg(func=mdp.last_action),
+    # "robot_anchor_gravity": ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
   }
 
   observations = {
