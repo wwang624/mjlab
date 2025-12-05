@@ -29,28 +29,31 @@ class MotionTrackingOnPolicyRunner(OnPolicyRunner):
     """Save the model and training information."""
     super().save(path, infos)
     if self.logger.logger_type in ["wandb"]:
-      policy_path = path.split("model")[0]
-      filename = policy_path.split("/")[-2] + ".onnx"
-      if self.alg.policy.actor_obs_normalization:
-        normalizer = self.alg.policy.actor_obs_normalizer
-      else:
-        normalizer = None
-      export_motion_policy_as_onnx(
-        self.env.unwrapped,
-        self.alg.policy,
-        normalizer=normalizer,
-        path=policy_path,
-        filename=filename,
-      )
-      attach_onnx_metadata(
-        self.env.unwrapped,
-        wandb.run.name,  # type: ignore
-        path=policy_path,
-        filename=filename,
-      )
-      wandb.save(policy_path + filename, base_path=os.path.dirname(policy_path))
+      policy_num = int(path.split("model_")[1].split(".")[0])
+      if policy_num and policy_num % 5000 == 0:
+        policy_path = os.path.join(os.path.dirname(path.split("model")[0]), "exported")
+        policy_path_dir = path.split("/")[-1]
+        filename = policy_path_dir.split(".")[0] + ".onnx"
+        if self.alg.policy.actor_obs_normalization:
+          normalizer = self.alg.policy.actor_obs_normalizer
+        else:
+          normalizer = None
+        export_motion_policy_as_onnx(
+          self.env.unwrapped,
+          self.alg.policy,
+          normalizer=normalizer,
+          path=policy_path,
+          filename=filename,
+        )
+        attach_onnx_metadata(
+          self.env.unwrapped,
+          wandb.run.name,  # type: ignore
+          path=policy_path,
+          filename=filename,
+        )
+        wandb.save(policy_path + filename, base_path=os.path.dirname(policy_path))
 
-      # link the artifact registry to this run
-      if self.registry_name is not None:
-        wandb.run.use_artifact(self.registry_name)  # type: ignore
-        self.registry_name = None
+        # link the artifact registry to this run
+        if self.registry_name is not None:
+          # wandb.run.use_artifact(self.registry_name)  # type: ignore
+          self.registry_name = None

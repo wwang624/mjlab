@@ -25,6 +25,7 @@ from mjlab.utils.wrappers import VideoRecorder
 class TrainConfig:
   env: ManagerBasedRlEnvCfg
   agent: RslRlOnPolicyRunnerCfg
+  data_save_name: str = "motion_capture"
   registry_name: str | None = None
   video: bool = False
   video_length: int = 200
@@ -81,15 +82,15 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
     registry_name = cast(str, cfg.registry_name)
     if ":" not in registry_name:
       registry_name = registry_name + ":latest"
-    import wandb
+    # import wandb
 
-    api = wandb.Api()
-    artifact = api.artifact(registry_name)
+    # api = wandb.Api()
+    # artifact = api.artifact(registry_name)
 
     assert cfg.env.commands is not None
     motion_cmd = cfg.env.commands["motion"]
     assert isinstance(motion_cmd, MotionCommandCfg)
-    motion_cmd.motion_file = str(Path(artifact.download()) / "motion.npz")
+    motion_cmd.motion_file = str(f"/home/user/wwa/mjlab/dataset/motion_npz/{cfg.data_save_name}.npz")
 
   # Enable NaN guard if requested.
   if cfg.enable_nan_guard:

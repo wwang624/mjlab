@@ -14,7 +14,7 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
-from mjlab.utils.os import get_wandb_checkpoint_path
+from mjlab.utils.os import get_play_checkpoint_path
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
@@ -24,7 +24,8 @@ from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
 class PlayConfig:
   agent: Literal["zero", "random", "trained"] = "trained"
   registry_name: str | None = None
-  wandb_run_path: str | None = None
+  run_path: str | None = None
+  checkpoint_name: str | None = None
   checkpoint_file: str | None = None
   motion_file: str | None = None
   num_envs: int | None = None
@@ -87,24 +88,25 @@ def run_play(task_id: str, cfg: PlayConfig):
     else:
       if cfg.motion_file is not None:
         print(f"[INFO]: Using motion file from CLI: {cfg.motion_file}")
-        motion_cmd.motion_file = cfg.motion_file
+        motion_cmd.motion_file = str(f"/home/user/wwa/mjlab/dataset/motion_npz/{cfg.motion_file}.npz")
       else:
-        import wandb
+        pass
+        # import wandb
 
-        api = wandb.Api()
-        if cfg.wandb_run_path is None and cfg.checkpoint_file is not None:
-          raise ValueError(
-            "Tracking tasks require `motion_file` when using `checkpoint_file`, "
-            "or provide `wandb_run_path` so the motion artifact can be resolved."
-          )
-        if cfg.wandb_run_path is not None:
-          wandb_run = api.run(str(cfg.wandb_run_path))
-          art = next(
-            (a for a in wandb_run.used_artifacts() if a.type == "motions"), None
-          )
-          if art is None:
-            raise RuntimeError("No motion artifact found in the run.")
-          motion_cmd.motion_file = str(Path(art.download()) / "motion.npz")
+        # api = wandb.Api()
+        # if cfg.wandb_run_path is None and cfg.checkpoint_file is not None:
+        #   raise ValueError(
+        #     "Tracking tasks require `motion_file` when using `checkpoint_file`, "
+        #     "or provide `wandb_run_path` so the motion artifact can be resolved."
+        #   )
+        # if cfg.wandb_run_path is not None:
+        #   wandb_run = api.run(str(cfg.wandb_run_path))
+        #   art = next(
+        #     (a for a in wandb_run.used_artifacts() if a.type == "motions"), None
+        #   )
+        #   if art is None:
+        #     raise RuntimeError("No motion artifact found in the run.")
+        #   motion_cmd.motion_file = str(Path(art.download()) / "motion.npz")
 
   log_dir: Path | None = None
   resume_path: Path | None = None
@@ -116,12 +118,12 @@ def run_play(task_id: str, cfg: PlayConfig):
         raise FileNotFoundError(f"Checkpoint file not found: {resume_path}")
       print(f"[INFO]: Loading checkpoint: {resume_path.name}")
     else:
-      if cfg.wandb_run_path is None:
+      if cfg.run_path is None:
         raise ValueError(
-          "`wandb_run_path` is required when `checkpoint_file` is not provided."
+          "`run_path` is required when `checkpoint_file` is not provided."
         )
-      resume_path, was_cached = get_wandb_checkpoint_path(
-        log_root_path, Path(cfg.wandb_run_path)
+      resume_path, was_cached = get_play_checkpoint_path(
+        log_root_path, Path(cfg.run_path), checkpoint_name=cfg.checkpoint_name
       )
       # Extract run_id and checkpoint name from path for display.
       run_id = resume_path.parent.name

@@ -116,3 +116,31 @@ def get_wandb_checkpoint_path(log_path: Path, run_path: Path) -> tuple[Path, boo
     wandb_file.download(str(download_dir), replace=True)
 
   return checkpoint_path, was_cached
+
+def get_play_checkpoint_path(log_path: Path, run_path: Path, checkpoint_name) -> tuple[Path, bool]:
+  """Get checkpoint path from wandb, downloading if needed.
+
+  Returns:
+    Tuple of (checkpoint_path, was_cached)
+  """
+  # import wandb
+
+  # Extract run_id from path (e.g., "entity/project/run_id" -> "run_id").
+  run_id = str(run_path)
+  download_dir = log_path / run_id
+
+  # Query wandb API to find the latest checkpoint.
+  # api = wandb.Api()
+  # wandb_run = api.run(str(run_path))
+  # files = [file.name for file in wandb_run.files() if "model" in file.name]
+  checkpoint_file = checkpoint_name
+  checkpoint_path = download_dir / checkpoint_file
+
+  # If this checkpoint is not cached locally, download it.
+  was_cached = checkpoint_path.exists()
+  # if not was_cached:
+  #   download_dir.mkdir(parents=True, exist_ok=True)
+  #   wandb_file = wandb_run.file(str(checkpoint_file))
+  #   wandb_file.download(str(download_dir), replace=True)
+
+  return checkpoint_path, was_cached
