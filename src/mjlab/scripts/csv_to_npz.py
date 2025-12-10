@@ -1,4 +1,6 @@
-from typing import Any
+from pathlib import Path
+import pickle
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -26,44 +28,86 @@ class MotionLoader:
     input_fps: int,
     output_fps: int,
     device: torch.device | str,
+    input_format: Literal["auto", "csv", "pkl"] = "auto",
     line_range: tuple[int, int] | None = None,
   ):
     self.motion_file = motion_file
+    self.input_format = input_format
     self.input_fps = input_fps
     self.output_fps = output_fps
-    self.input_dt = 1.0 / self.input_fps
-    self.output_dt = 1.0 / self.output_fps
     self.current_idx = 0
     self.device = device
     self.line_range = line_range
     self._load_motion()
+    self.input_dt = 1.0 / self.input_fps
+    self.output_dt = 1.0 / self.output_fps
+    self.duration = (self.input_frames - 1) * self.input_dt
     self._interpolate_motion()
     self._compute_velocities()
 
-  def _load_motion(self):
-    """Loads the motion from the csv file."""
-    if self.line_range is None:
-      motion = torch.from_numpy(np.loadtxt(self.motion_file, delimiter=","))
-    else:
-      motion = torch.from_numpy(
-        np.loadtxt(
-          self.motion_file,
-          delimiter=",",
-          skiprows=self.line_range[0] - 1,
-          max_rows=self.line_range[1] - self.line_range[0] + 1,
-        )
-      )
-    motion = motion.to(torch.float32).to(self.device)
-    # motion[:, 2] -= 0.05
-    self.motion_base_poss_input = motion[:, :3]
-    self.motion_base_rots_input = motion[:, 3:7]
-    self.motion_base_rots_input = self.motion_base_rots_input[
-      :, [3, 0, 1, 2]
-    ]  # convert to wxyz
-    self.motion_dof_poss_input = motion[:, 7:]
+  def _resolve_input_format(self) -> Literal["csv", "pkl"]:
+    if self.input_format != "auto":
+      return self.input_format # type: ignore
+    suffix = Path(self.motion_file).suffix.lower()
+    if suffix in {".pkl", ".pickle"}:
+      return "pkl"
+    return "csv"
 
-    self.input_frames = motion.shape[0]
-    self.duration = (self.input_frames - 1) * self.input_dt
+  def _load_motion(self):
+    """Loads the motion from the csv or pkl file."""
+    input_format = self._resolve_input_format()
+
+    if input_format == "csv":
+      if self.line_range is None:
+        motion = torch.from_numpy(np.loadtxt(self.motion_file, delimiter=","))
+      else:
+        motion = torch.from_numpy(
+          np.loadtxt(
+            self.motion_file,
+            delimiter=",",
+            skiprows=self.line_range[0] - 1,
+            max_rows=self.line_range[1] - self.line_range[0] + 1,
+          )
+        )
+      motion = motion.to(torch.float32).to(self.device)
+      base_pos = motion[:, :3]
+      base_rot = motion[:, 3:7]
+      dof_pos = motion[:, 7:]
+    elif input_format == "pkl":
+      with open(self.motion_file, "rb") as f:
+        data = pickle.load(f)
+      if not isinstance(data, dict):
+        raise ValueError(f"Motion pickle must contain a dict, got {type(data)}")
+      self.input_fps = int(data.get("fps", self.input_fps))
+      base_pos = torch.as_tensor(
+        data["root_pos"], dtype=torch.float32, device=self.device
+      )
+      base_rot = torch.as_tensor(
+        data["root_rot"], dtype=torch.float32, device=self.device
+      )
+      dof_pos = torch.as_tensor(
+        data["dof_pos"], dtype=torch.float32, device=self.device
+      )
+      if self.line_range is not None:
+        start = max(self.line_range[0] - 1, 0)
+        end = min(self.line_range[1], base_pos.shape[0])
+        if end <= start:
+          raise ValueError(
+            f"Invalid line range {self.line_range} for motion with {base_pos.shape[0]} frames"
+          )
+        base_pos = base_pos[start:end]
+        base_rot = base_rot[start:end]
+        dof_pos = dof_pos[start:end]
+    else:
+      raise ValueError(f"Unsupported input format: {input_format}")
+
+    self.motion_base_poss_input = base_pos
+    self.motion_base_rots_input = base_rot[:, [3, 0, 1, 2]]  # convert to wxyz
+    self.motion_dof_poss_input = dof_pos
+
+    self.input_frames = self.motion_base_poss_input.shape[0]
+    if self.input_frames <= 1:
+      raise ValueError("Motion must contain at least two frames for interpolation")
 
   def _interpolate_motion(self):
     """Interpolates the motion to the output fps."""
@@ -189,6 +233,7 @@ def run_sim(
   output_name,
   render,
   line_range,
+  input_format: Literal["auto", "csv", "pkl"],
   renderer: OffscreenRenderer | None = None,
 ):
   motion = MotionLoader(
@@ -196,6 +241,7 @@ def run_sim(
     input_fps=input_fps,
     output_fps=output_fps,
     device=sim.device,
+    input_format=input_format,
     line_range=line_range,
   )
 
@@ -304,36 +350,36 @@ def run_sim(
         ):
           log[k] = np.stack(log[k], axis=0)
 
-        print("Saving to /tmp/motion.npz...")
-        np.savez("/tmp/motion.npz", **log)  # type: ignore[arg-type]
+        print("Saving to npz...")
+        np.savez(output_name, **log)  # type: ignore[arg-type]
 
         print("Uploading to Weights & Biases...")
-        import wandb
+        # import wandb
 
-        COLLECTION = output_name
-        run = wandb.init(project="csv_to_npz", name=COLLECTION)
-        print(f"[INFO]: Logging motion to wandb: {COLLECTION}")
-        REGISTRY = "motions"
-        logged_artifact = run.log_artifact(
-          artifact_or_path="/tmp/motion.npz", name=COLLECTION, type=REGISTRY
-        )
-        run.link_artifact(
-          artifact=logged_artifact,
-          target_path=f"wandb-registry-{REGISTRY}/{COLLECTION}",
-        )
-        print(f"[INFO]: Motion saved to wandb registry: {REGISTRY}/{COLLECTION}")
+        # COLLECTION = output_name
+        # run = wandb.init(project="csv_to_npz", name=COLLECTION)
+        # print(f"[INFO]: Logging motion to wandb: {COLLECTION}")
+        # REGISTRY = "motions"
+        # logged_artifact = run.log_artifact(
+        #   artifact_or_path="/tmp/motion.npz", name=COLLECTION, type=REGISTRY
+        # )
+        # run.link_artifact(
+        #   artifact=logged_artifact,
+        #   target_path=f"wandb-registry-{REGISTRY}/{COLLECTION}",
+        # )
+        # print(f"[INFO]: Motion saved to wandb registry: {REGISTRY}/{COLLECTION}")
 
-        if render:
-          from moviepy import ImageSequenceClip
+        # if render:
+        #   from moviepy import ImageSequenceClip
 
-          print("Creating video...")
-          clip = ImageSequenceClip(frames, fps=output_fps)
-          clip.write_videofile("./motion.mp4")
+        #   print("Creating video...")
+        #   clip = ImageSequenceClip(frames, fps=output_fps)
+        #   clip.write_videofile("./motion.mp4")
 
-          print("Logging video to wandb...")
-          wandb.log({"motion_video": wandb.Video("./motion.mp4", format="mp4")})
+        #   print("Logging video to wandb...")
+        #   wandb.log({"motion_video": wandb.Video("./motion.mp4", format="mp4")})
 
-        wandb.finish()
+        # wandb.finish()
 
 
 def main(
@@ -341,20 +387,22 @@ def main(
   output_name: str,
   input_fps: float = 30.0,
   output_fps: float = 50.0,
+  input_format: Literal["auto", "csv", "pkl"] = "auto",
   device: str = "cuda:0",
-  render: bool = False,
+  render: bool = True,
   line_range: tuple[int, int] | None = None,
 ):
-  """Replay motion from CSV file and output to npz file.
+  """Replay motion from CSV/PKL file and output to npz file.
 
   Args:
-    input_file: Path to the input CSV file.
+    input_file: Path to the input CSV or PKL file.
     output_name: Path to the output npz file.
-    input_fps: Frame rate of the CSV file.
+    input_fps: Frame rate of the CSV file (overridden if PKL stores its fps).
     output_fps: Desired output frame rate.
+    input_format: Force reading CSV/PKL format (auto-detected by extension by default).
     device: Device to use.
     render: Whether to render the simulation and save a video.
-    line_range: Range of lines to process from the CSV file.
+    line_range: Range of lines to process from the input file (inclusive).
   """
   sim_cfg = SimulationCfg()
   sim_cfg.mujoco.timestep = 1.0 / output_fps
@@ -423,6 +471,7 @@ def main(
     output_name=output_name,
     render=render,
     line_range=line_range,
+    input_format=input_format,
     renderer=renderer,
   )
 
