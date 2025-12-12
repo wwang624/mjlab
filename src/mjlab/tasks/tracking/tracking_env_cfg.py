@@ -129,7 +129,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
     "joint_pos": JointPositionActionCfg(
       asset_name="robot",
       actuator_names=(".*",),
-      scale=0.5,
+      scale=1.0,   # 0.5
       use_default_offset=True,
     )
   }
@@ -157,6 +157,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
       motion_file="",
       anchor_body_name="",
       body_names=(),
+      sampling_mode="adaptive",  # "start", "adaptive"
     )
   }
 
@@ -280,7 +281,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
       func=mdp.bad_motion_body_pos_z_only,
       params={
         "command_name": "motion",
-        "threshold": 0.25,
+        "threshold": 0.25,  # 0.25
         "body_names": (),  # Set per-robot.
       },
     ),

@@ -62,6 +62,7 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
 
   cfg.agent.seed = seed
   cfg.env.seed = seed
+  print(f"[INFO] Resample type: {cfg.env.commands['motion'].sampling_mode}") # type: ignore
 
   print(f"[INFO] Training with: device={device}, seed={seed}, rank={rank}")
 

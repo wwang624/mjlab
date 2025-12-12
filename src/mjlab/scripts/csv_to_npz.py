@@ -42,6 +42,7 @@ class MotionLoader:
     self.input_dt = 1.0 / self.input_fps
     self.output_dt = 1.0 / self.output_fps
     self.duration = (self.input_frames - 1) * self.input_dt
+    # self.duration = self.input_frames / self.output_fps
     self._interpolate_motion()
     self._compute_velocities()
 
@@ -369,12 +370,12 @@ def run_sim(
         # )
         # print(f"[INFO]: Motion saved to wandb registry: {REGISTRY}/{COLLECTION}")
 
-        # if render:
-        #   from moviepy import ImageSequenceClip
+        if render:
+          from moviepy import ImageSequenceClip
 
-        #   print("Creating video...")
-        #   clip = ImageSequenceClip(frames, fps=output_fps)
-        #   clip.write_videofile("./motion.mp4")
+          print("Creating video...")
+          clip = ImageSequenceClip(frames, fps=output_fps)
+          clip.write_videofile("./motion1.mp4")
 
         #   print("Logging video to wandb...")
         #   wandb.log({"motion_video": wandb.Video("./motion.mp4", format="mp4")})
