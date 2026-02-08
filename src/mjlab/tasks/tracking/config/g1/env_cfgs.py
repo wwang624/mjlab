@@ -10,11 +10,12 @@ from mjlab.asset_zoo.robots import (
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
-from mjlab.managers.manager_term_config import ObservationGroupCfg
+from mjlab.managers.observation_manager import ObservationGroupCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.tasks.tracking.tracking_env_cfg import make_tracking_env_cfg
-from mjlab.managers.manager_term_config import ObservationTermCfg, RewardTermCfg
+from mjlab.managers.observation_manager import ObservationTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.tasks.tracking import mdp
 
 def unitree_g1_flat_tracking_env_cfg(
@@ -41,7 +42,6 @@ def unitree_g1_flat_tracking_env_cfg(
   cfg.scene.sensors = (self_collision_cfg,)
 
 
-  assert cfg.commands is not None
   motion_cmd = cfg.commands["motion"]
   assert isinstance(motion_cmd, MotionCommandCfg)
   motion_cmd.anchor_body_name = "torso_link"
@@ -78,9 +78,9 @@ def unitree_g1_flat_tracking_env_cfg(
 
   # Modify observations if we don't have state estimation.
   if not has_state_estimation:
-    new_policy_terms = {
+    new_actor_terms = {
       k: v
-      for k, v in cfg.observations["policy"].terms.items()
+      for k, v in cfg.observations["actor"].terms.items()
       if k not in ["motion_anchor_pos_b", "base_lin_vel"]
     }
     new_critic_terms = {
@@ -88,13 +88,13 @@ def unitree_g1_flat_tracking_env_cfg(
       for k, v in cfg.observations["critic"].terms.items()
     }
     if not has_obs_ori:
-      new_policy_terms = {
+      new_actor_terms = {
       k: v
-      for k, v in new_policy_terms.items()
+      for k, v in new_actor_terms.items()
       if k not in ["motion_anchor_ori_b"]
       }
       
-      new_policy_terms["robot_anchor_gravity"] = ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
+      new_actor_terms["robot_anchor_gravity"] = ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
       new_critic_terms["robot_anchor_gravity"] = ObservationTermCfg(func=mdp.robot_anchor_projected_gravity, params={"command_name": "motion"})
 
       cfg.rewards["motion_global_root_ori"].weight = 0.0
@@ -105,8 +105,8 @@ def unitree_g1_flat_tracking_env_cfg(
         )
 
       
-    cfg.observations["policy"] = ObservationGroupCfg(
-      terms=new_policy_terms,
+    cfg.observations["actor"] = ObservationGroupCfg(
+      terms=new_actor_terms,
       concatenate_terms=True,
       enable_corruption=True,
     )
@@ -121,7 +121,7 @@ def unitree_g1_flat_tracking_env_cfg(
     # Effectively infinite episode length.
     cfg.episode_length_s = int(1e9)
 
-    cfg.observations["policy"].enable_corruption = False
+    cfg.observations["actor"].enable_corruption = False
     cfg.events.pop("push_robot", None)
 
     # Disable RSI randomization.

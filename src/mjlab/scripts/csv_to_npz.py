@@ -8,6 +8,7 @@ import tyro
 from tqdm import tqdm
 import joblib
 
+import mjlab
 from mjlab.entity import Entity
 from mjlab.scene import Scene
 from mjlab.sim.sim import Simulation, SimulationCfg
@@ -410,6 +411,10 @@ def main(
     render: Whether to render the simulation and save a video.
     line_range: Range of lines to process from the input file (inclusive).
   """
+  if device.startswith("cuda") and not torch.cuda.is_available():
+    print("[WARNING]: CUDA is not available. Falling back to CPU. This may be slow.")
+    device = "cpu"
+
   sim_cfg = SimulationCfg()
   sim_cfg.mujoco.timestep = 1.0 / output_fps
 
@@ -487,4 +492,4 @@ def main(
 
 
 if __name__ == "__main__":
-  tyro.cli(main)
+  tyro.cli(main, config=mjlab.TYRO_FLAGS)
