@@ -30,7 +30,7 @@ class MotionTrackingOnPolicyRunner(OnPolicyRunner):
     super().save(path, infos)
     if self.logger.logger_type in ["wandb"]:
       policy_num = int(path.split("model_")[1].split(".")[0])
-      if policy_num and policy_num % 5000 == 0:
+      if policy_num and policy_num % 2000 == 0:
         policy_path = os.path.join(os.path.dirname(path.split("model")[0]), "exported")
         policy_path_dir = path.split("/")[-1]
         filename = policy_path_dir.split(".")[0] + ".onnx"

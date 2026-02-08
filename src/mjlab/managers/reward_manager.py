@@ -76,6 +76,7 @@ class RewardManager(ManagerBase):
 
   def compute(self, dt: float) -> torch.Tensor:
     self._reward_buf[:] = 0.0
+    mask_fn = getattr(self._env, "reward_mask_fn", None)
     for term_idx, (name, term_cfg) in enumerate(
       zip(self._term_names, self._term_cfgs, strict=False)
     ):
@@ -83,6 +84,12 @@ class RewardManager(ManagerBase):
         self._step_reward[:, term_idx] = 0.0
         continue
       value = term_cfg.func(self._env, **term_cfg.params) * term_cfg.weight * dt
+      if mask_fn is not None:
+        mask = mask_fn(name)
+        if isinstance(mask, torch.Tensor):
+          value = value * mask
+        else:
+          value = value * float(mask)
       self._reward_buf += value
       self._episode_sums[name] += value
       self._step_reward[:, term_idx] = value / dt

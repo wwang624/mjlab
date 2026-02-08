@@ -112,6 +112,7 @@ class ManagerBasedRlEnv:
     self._sim_step_counter = 0
     self.extras = {}
     self.obs_buf = {}
+    self.reward_mask_fn = None
 
     # Initialize scene and simulation.
     self.scene = Scene(self.cfg.scene, device=device)

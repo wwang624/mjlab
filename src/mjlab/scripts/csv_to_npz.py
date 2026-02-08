@@ -6,11 +6,12 @@ import numpy as np
 import torch
 import tyro
 from tqdm import tqdm
+import joblib
 
 from mjlab.entity import Entity
 from mjlab.scene import Scene
 from mjlab.sim.sim import Simulation, SimulationCfg
-from mjlab.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
+from mjlab.tasks.registry import load_env_cfg
 from mjlab.utils.lab_api.math import (
   axis_angle_from_quat,
   quat_conjugate,
@@ -79,6 +80,8 @@ class MotionLoader:
         data = pickle.load(f)
       if not isinstance(data, dict):
         raise ValueError(f"Motion pickle must contain a dict, got {type(data)}")
+      # keyname = list(data.keys())[0]
+      # data = data[keyname]
       self.input_fps = int(data.get("fps", self.input_fps))
       base_pos = torch.as_tensor(
         data["root_pos"], dtype=torch.float32, device=self.device
@@ -92,6 +95,7 @@ class MotionLoader:
       if self.line_range is not None:
         start = max(self.line_range[0] - 1, 0)
         end = min(self.line_range[1], base_pos.shape[0])
+        print("end:", base_pos.shape[0])
         if end <= start:
           raise ValueError(
             f"Invalid line range {self.line_range} for motion with {base_pos.shape[0]} frames"
@@ -386,6 +390,7 @@ def run_sim(
 def main(
   input_file: str,
   output_name: str,
+  task_id: str = "Mjlab-Tracking-Flat-Unitree-G1",
   input_fps: float = 30.0,
   output_fps: float = 50.0,
   input_format: Literal["auto", "csv", "pkl"] = "auto",
@@ -408,7 +413,11 @@ def main(
   sim_cfg = SimulationCfg()
   sim_cfg.mujoco.timestep = 1.0 / output_fps
 
-  scene = Scene(unitree_g1_flat_tracking_env_cfg().scene, device=device)
+  # Import tasks to populate the registry.
+  import mjlab.tasks  # noqa: F401
+
+  env_cfg = load_env_cfg(task_id)
+  scene = Scene(env_cfg.scene, device=device)
   model = scene.compile()
 
   sim = Simulation(num_envs=1, cfg=sim_cfg, model=model, device=device)

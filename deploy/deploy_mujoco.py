@@ -65,7 +65,7 @@ class _OnnxSimPolicy:
 
   def __init__(
     self,
-    session: ort.InferenceSession,
+    session: ort.InferenceSession, # type: ignore
     env: RslRlVecEnvWrapper,
     clip_actions: float | None = None,
   ) -> None:
@@ -73,6 +73,7 @@ class _OnnxSimPolicy:
     self._env = env
     self._device = torch.device(env.unwrapped.device)
     self._clip_actions = clip_actions
+    self.step = 0
 
     # Cache IO names.
     inputs = {inp.name: inp for inp in session.get_inputs()}
@@ -119,7 +120,9 @@ class _OnnxSimPolicy:
 
     obs_np = policy_obs.detach().cpu().numpy().astype(np.float32)
     ort_inputs: dict[str, np.ndarray] = {self._obs_input: obs_np}
-
+    # 只打印十次观测值以避免过多输出
+    if self.step < 10:
+        print(f"ONNX policy observations: {obs_np}")
     if self._time_input is not None and self._motion_command is not None:
       time_tensor = (
         self._motion_command.time_steps[:batch].view(batch, 1).to(torch.float32)
@@ -128,13 +131,14 @@ class _OnnxSimPolicy:
 
     actions_np = self._session.run([self._action_output], ort_inputs)[0]
     actions = torch.from_numpy(actions_np).to(self._device)
-
+    # print(f"ONNX policy actions: {actions}")
     if self._clip_actions is not None:
       actions = actions.clamp(-self._clip_actions, self._clip_actions)
+    self.step += 1
     return actions
 
 
-def _create_ort_session(cfg: DeployConfig) -> ort.InferenceSession:
+def _create_ort_session(cfg: DeployConfig) -> ort.InferenceSession: # type: ignore
   if ort is None:
     raise ImportError(
       "deploy_mujoco requires `onnxruntime` (or onnxruntime-gpu). "
@@ -224,10 +228,10 @@ def main(cfg: DeployConfig) -> None:
   policy = _OnnxSimPolicy(ort_session, vec_env, clip_actions=clip)
 
   if cfg.viewer == "native":
-    viewer = NativeMujocoViewer(vec_env, policy)
+    viewer = NativeMujocoViewer(vec_env, policy) # type: ignore
     viewer.run()
   elif cfg.viewer == "viser":
-    viewer = ViserPlayViewer(vec_env, policy)
+    viewer = ViserPlayViewer(vec_env, policy) # type: ignore
     viewer.run()
   else:
     _run_headless(vec_env, policy, cfg.max_steps, cfg.log_interval)

@@ -292,7 +292,169 @@ for a in G1_ARTICULATION.actuators:
   names = a.joint_names_expr
   assert e is not None
   for n in names:
-    G1_ACTION_SCALE[n] = 0.25 * e / s
+    G1_ACTION_SCALE[n] = 0.25
+    # G1_ACTION_SCALE[n] = 0.25 * e / s
+  # for n in names:
+  #   if "hip" in n or "knee" in n or "ankle" in n:
+  #     G1_ACTION_SCALE[n] = 1.0
+  #   else:
+  #     G1_ACTION_SCALE[n] = 0.5
+# print("G1_ACTION_SCALE:", G1_ACTION_SCALE)
+
+
+# Alternate actuator config (explicit per-joint kp/kd/effort/armature, matching provided implicit cfg).
+IMPL_ARM_5020 = 0.003609725
+IMPL_ARM_7520_14 = 0.010177520
+IMPL_ARM_7520_22 = 0.025101925
+IMPL_ARM_4010 = 0.00425
+
+G1_IMPL_ACT_HIP_PITCH = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_hip_pitch_joint",),
+  stiffness=100.0,
+  damping=2.0,
+  effort_limit=88.0,
+  armature=IMPL_ARM_7520_14,
+)
+G1_IMPL_ACT_HIP_ROLL = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_hip_roll_joint",),
+  stiffness=100.0,
+  damping=2.0,
+  effort_limit=139.0,
+  armature=IMPL_ARM_7520_22,
+)
+G1_IMPL_ACT_HIP_YAW = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_hip_yaw_joint",),
+  stiffness=100.0,
+  damping=2.0,
+  effort_limit=88.0,
+  armature=IMPL_ARM_7520_14,
+)
+G1_IMPL_ACT_KNEE = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_knee_joint",),
+  stiffness=200.0,
+  damping=4.0,
+  effort_limit=139.0,
+  armature=IMPL_ARM_7520_22,
+)
+G1_IMPL_ACT_ANKLE_PITCH = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_ankle_pitch_joint",),
+  stiffness=80.0,
+  damping=2.0,
+  effort_limit=50.0,
+  armature=0.00721945,
+)
+G1_IMPL_ACT_ANKLE_ROLL = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_ankle_roll_joint",),
+  stiffness=20.0,
+  damping=1.0,
+  effort_limit=50.0,
+  armature=0.00721945,
+)
+G1_IMPL_ACT_WAIST = BuiltinPositionActuatorCfg(
+  joint_names_expr=("waist_pitch_joint", "waist_roll_joint"),
+  stiffness=300.0,
+  damping=10.0,
+  effort_limit=50.0,
+  armature=0.00721945,
+)
+G1_IMPL_ACT_WAIST_YAW = BuiltinPositionActuatorCfg(
+  joint_names_expr=("waist_yaw_joint",),
+  stiffness=300.0,
+  damping=10.0,
+  effort_limit=88.0,
+  armature=IMPL_ARM_7520_14,
+)
+G1_IMPL_ACT_SHOULDER_PITCH = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_shoulder_pitch_joint",),
+  stiffness=90.0,
+  damping=2.0,
+  effort_limit=25.0,
+  armature=IMPL_ARM_5020,
+)
+G1_IMPL_ACT_SHOULDER_ROLL = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_shoulder_roll_joint",),
+  stiffness=60.0,
+  damping=2.0,
+  effort_limit=25.0,
+  armature=IMPL_ARM_5020,
+)
+G1_IMPL_ACT_SHOULDER_YAW = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_shoulder_yaw_joint",),
+  stiffness=20.0,
+  damping=1.0,
+  effort_limit=25.0,
+  armature=IMPL_ARM_5020,
+)
+  
+G1_IMPL_ACT_ELBOW = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_elbow_joint",),
+  stiffness=60.0,
+  damping=1.0,
+  effort_limit=25.0,
+  armature=IMPL_ARM_5020,
+)
+G1_IMPL_ACT_WRIST_ROLL = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_wrist_roll_joint",),
+  stiffness=20.0,
+  damping=1.0,
+  effort_limit=25.0,
+  armature=IMPL_ARM_5020,
+)
+G1_IMPL_ACT_WRIST_PITCH_YAW = BuiltinPositionActuatorCfg(
+  joint_names_expr=(".*_wrist_pitch_joint", ".*_wrist_yaw_joint"),
+  stiffness=20.0,
+  damping=1.0,
+  effort_limit=5.0,
+  armature=IMPL_ARM_4010,
+)
+
+G1_ARTICULATION_IMPLICIT = EntityArticulationInfoCfg(
+  actuators=(
+    G1_IMPL_ACT_HIP_PITCH,
+    G1_IMPL_ACT_HIP_ROLL,
+    G1_IMPL_ACT_HIP_YAW,
+    G1_IMPL_ACT_KNEE,
+    G1_IMPL_ACT_ANKLE_PITCH,
+    G1_IMPL_ACT_ANKLE_ROLL,
+    G1_IMPL_ACT_WAIST,
+    G1_IMPL_ACT_WAIST_YAW,
+    G1_IMPL_ACT_SHOULDER_PITCH,
+    G1_IMPL_ACT_SHOULDER_ROLL,
+    G1_IMPL_ACT_SHOULDER_YAW,
+    G1_IMPL_ACT_ELBOW,
+    G1_IMPL_ACT_WRIST_ROLL,
+    G1_IMPL_ACT_WRIST_PITCH_YAW,
+  ),
+  soft_joint_pos_limit_factor=0.9,
+)
+
+
+def get_g1_robot_cfg_implicit() -> EntityCfg:
+  """Get G1 robot configuration using explicit per-joint actuator parameters."""
+  return EntityCfg(
+    init_state=KNEES_BENT_KEYFRAME,
+    collisions=(FULL_COLLISION,),
+    spec_fn=get_spec,
+    articulation=G1_ARTICULATION_IMPLICIT,
+  )
+
+
+G1_ACTION_SCALE_IMPLICIT: dict[str, float] = {}
+for a in G1_ARTICULATION_IMPLICIT.actuators:
+  assert isinstance(a, BuiltinPositionActuatorCfg)
+  e = a.effort_limit
+  names = a.joint_names_expr
+  assert e is not None
+  for n in names:
+    G1_ACTION_SCALE_IMPLICIT[n] = 0.25
+    # G1_ACTION_SCALE_IMPLICIT[n] = 0.25 * e / a.stiffness
+  # 腿部关节动作缩放为0.5，其余关节为0.25
+  # for n in names:
+  #   if "hip" in n or "knee" in n or "ankle" in n:
+  #     G1_ACTION_SCALE_IMPLICIT[n] = 0.5
+  #   else:
+  #     G1_ACTION_SCALE_IMPLICIT[n] = 0.25
+# print("G1_ACTION_SCALE_IMPLICIT:", G1_ACTION_SCALE_IMPLICIT)
 
 
 if __name__ == "__main__":

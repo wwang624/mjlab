@@ -4,6 +4,10 @@ from mjlab.asset_zoo.robots import (
   G1_ACTION_SCALE,
   get_g1_robot_cfg,
 )
+from mjlab.asset_zoo.robots import (
+  G1_ACTION_SCALE_IMPLICIT,
+  get_g1_robot_cfg_implicit,
+)
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.manager_term_config import ObservationGroupCfg
@@ -22,6 +26,9 @@ def unitree_g1_flat_tracking_env_cfg(
   cfg = make_tracking_env_cfg()
 
   cfg.scene.entities = {"robot": get_g1_robot_cfg()}
+  joint_pos_action = cfg.actions["joint_pos"]
+  assert isinstance(joint_pos_action, JointPositionActionCfg)
+  joint_pos_action.scale = G1_ACTION_SCALE
 
   self_collision_cfg = ContactSensorCfg(
     name="self_collision",
@@ -33,9 +40,6 @@ def unitree_g1_flat_tracking_env_cfg(
   )
   cfg.scene.sensors = (self_collision_cfg,)
 
-  joint_pos_action = cfg.actions["joint_pos"]
-  assert isinstance(joint_pos_action, JointPositionActionCfg)
-  joint_pos_action.scale = G1_ACTION_SCALE
 
   assert cfg.commands is not None
   motion_cmd = cfg.commands["motion"]

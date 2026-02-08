@@ -129,7 +129,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
     "joint_pos": JointPositionActionCfg(
       asset_name="robot",
       actuator_names=(".*",),
-      scale=1.0,   # 0.5
+      scale=0.25,   # 0.5
       use_default_offset=True,
     )
   }

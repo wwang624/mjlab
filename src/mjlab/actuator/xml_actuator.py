@@ -87,6 +87,51 @@ class XmlMotorActuator(XmlActuator):
 
 
 @dataclass(kw_only=True)
+class XmlPdActuatorCfg(ActuatorCfg):
+  """PD-on-torque wrapper for existing XML-defined <motor> actuators.
+
+  This keeps the robot MJCF in torque-control form (<motor> actuators), while still
+  allowing higher-level code to command joint position targets (e.g. RL policies).
+  """
+
+  stiffness: float
+  """PD proportional gain (kp)."""
+  damping: float
+  """PD derivative gain (kd)."""
+  effort_limit: float = float("inf")
+  """Maximum torque/force magnitude. Set to inf to disable clipping."""
+
+  def build(self, entity: Entity, joint_ids: list[int], joint_names: list[str]):
+    return XmlPdActuator(self, entity, joint_ids, joint_names)
+
+
+class XmlPdActuator(XmlMotorActuator):
+  """PD controller that drives existing XML <motor> actuators."""
+
+  cfg: XmlPdActuatorCfg
+
+  def __init__(
+    self,
+    cfg: XmlPdActuatorCfg,
+    entity: Entity,
+    joint_ids: list[int],
+    joint_names: list[str],
+  ) -> None:
+    super().__init__(entity, joint_ids, joint_names)
+    self.cfg = cfg
+
+  def compute(self, cmd: ActuatorCmd) -> torch.Tensor:
+    pos_error = cmd.position_target - cmd.joint_pos
+    vel_error = cmd.velocity_target - cmd.joint_vel
+
+    tau = self.cfg.stiffness * pos_error + self.cfg.damping * vel_error + cmd.effort_target
+
+    if self.cfg.effort_limit != float("inf"):
+      tau = torch.clamp(tau, -self.cfg.effort_limit, self.cfg.effort_limit)
+    return tau
+
+
+@dataclass(kw_only=True)
 class XmlVelocityActuatorCfg(ActuatorCfg):
   """Wrap existing XML-defined <velocity> actuators."""
 

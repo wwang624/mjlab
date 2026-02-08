@@ -89,6 +89,7 @@ class MotionCommand(CommandTerm):
     self.motion = MotionLoader(
       self.cfg.motion_file, self.body_indexes, device=self.device
     )
+    self._frame_sampling_weights = self._build_frame_sampling_weights()
     self.time_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
     self.body_pos_relative_w = torch.zeros(
       self.num_envs, len(cfg.body_names), 3, device=self.device
@@ -130,6 +131,17 @@ class MotionCommand(CommandTerm):
     # Ghost model created lazily on first visualization
     self._ghost_model: mujoco.MjModel | None = None
     self._ghost_color = np.array(cfg.viz.ghost_color, dtype=np.float32)
+
+  def _build_frame_sampling_weights(self) -> torch.Tensor:
+    weights = torch.ones(self.motion.time_step_total, device=self.device)
+    bins = getattr(self.cfg, "sampling_bins", None)
+    if bins:
+      for start, end, weight in bins:
+        s = max(0, int(start))
+        e = min(int(end), self.motion.time_step_total)
+        if e > s:
+          weights[s:e] = float(weight)
+    return weights
 
   @property
   def command(self) -> torch.Tensor:
@@ -306,9 +318,22 @@ class MotionCommand(CommandTerm):
     self.metrics["sampling_top1_prob"][:] = 1.0 / self.bin_count
     self.metrics["sampling_top1_bin"][:] = 0.5  # No specific bin preference.
 
+  def _front_weighted_sampling(self, env_ids: torch.Tensor):
+    probs = self._frame_sampling_weights / self._frame_sampling_weights.sum()
+    sampled = torch.multinomial(probs, len(env_ids), replacement=True)
+    self.time_steps[env_ids] = sampled
+    H = -(probs * (probs + 1e-12).log()).sum()
+    H_norm = H / math.log(len(probs))
+    pmax, imax = probs.max(dim=0)
+    self.metrics["sampling_entropy"][:] = H_norm
+    self.metrics["sampling_top1_prob"][:] = pmax
+    self.metrics["sampling_top1_bin"][:] = imax.float() / max(len(probs), 1)
+
   def _resample_command(self, env_ids: torch.Tensor):
     if self.cfg.sampling_mode == "start":
       self.time_steps[env_ids] = 0
+    elif self.cfg.sampling_mode == "front_weighted":
+      self._front_weighted_sampling(env_ids)
     elif self.cfg.sampling_mode == "uniform":
       self._uniform_sampling(env_ids)
     else:
@@ -492,7 +517,8 @@ class MotionCommandCfg(CommandTermCfg):
   adaptive_lambda: float = 0.8
   adaptive_uniform_ratio: float = 0.1
   adaptive_alpha: float = 0.001
-  sampling_mode: Literal["adaptive", "uniform", "start"] = "adaptive"
+  sampling_mode: Literal["adaptive", "uniform", "start", "front_weighted"] = "adaptive"
+  sampling_bins: tuple[tuple[int, int, float], ...] | None = None
 
   @dataclass
   class VizCfg:
