@@ -25,6 +25,7 @@ from mjlab.utils.wrappers import VideoRecorder
 class TrainConfig:
   env: ManagerBasedRlEnvCfg
   agent: RslRlOnPolicyRunnerCfg
+  exp_note: str | None = None
   data_save_name: str = "motion_capture"
   registry_name: str | None = None
   video: bool = True
@@ -62,7 +63,10 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
 
   cfg.agent.seed = seed
   cfg.env.seed = seed
-  print(f"[INFO] Resample type: {cfg.env.commands['motion'].sampling_mode}") # type: ignore
+  if "motion" in cfg.env.commands:
+    print(
+      f"[INFO] Resample type: {cfg.env.commands['motion'].sampling_mode}"
+    )  # type: ignore
 
   print(f"[INFO] Training with: device={device}, seed={seed}, rank={rank}")
 
@@ -180,6 +184,20 @@ def launch_training(task_id: str, args: TrainConfig | None = None):
   if args.agent.run_name:
     log_dir_name += f"_{args.agent.run_name}"
   log_dir = log_root_path / log_dir_name
+
+  if args.exp_note:
+    log_root_path.mkdir(parents=True, exist_ok=True)
+    note_path = Path("logs") / "log.txt"
+    note_path.parent.mkdir(parents=True, exist_ok=True)
+    note_text = args.exp_note.replace("\n", "\\n")
+    with note_path.open("a", encoding="utf-8") as f:
+      f.write("----\n")
+      f.write(f"time: {datetime.now().isoformat(timespec='seconds')}\n")
+      f.write(f"task: {task_id}\n")
+      f.write(f"experiment: {args.agent.experiment_name}\n")
+      f.write(f"run_dir: {log_dir.name}\n")
+      f.write(f"log_dir: {log_dir}\n")
+      f.write(f"note: {note_text}\n")
 
   # Select GPUs based on CUDA_VISIBLE_DEVICES and user specification.
   selected_gpus, num_gpus = select_gpus(args.gpu_ids)

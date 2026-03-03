@@ -6,11 +6,11 @@ from mjlab.asset_zoo.robots import (
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
-from mjlab.managers.manager_term_config import ObservationGroupCfg
+from mjlab.managers import ObservationGroupCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.tasks.tracking.tracking_env_cfg import make_tracking_env_cfg
-from mjlab.managers.manager_term_config import ObservationTermCfg, RewardTermCfg
+from mjlab.managers import ObservationTermCfg, RewardTermCfg
 from mjlab.tasks.tracking import mdp
 
 
@@ -82,7 +82,7 @@ def b1_flat_tracking_env_cfg(
     cfg.rewards["self_collisions"].weight = 0.0
     new_policy_terms = {
       k: v
-      for k, v in cfg.observations["policy"].terms.items()
+      for k, v in cfg.observations["actor"].terms.items()
       if k not in ["motion_anchor_pos_b", "base_lin_vel"]
     }
     new_critic_terms = {k: v for k, v in cfg.observations["critic"].terms.items()}
@@ -108,7 +108,7 @@ def b1_flat_tracking_env_cfg(
         weight=1.0,
       )
 
-    cfg.observations["policy"] = ObservationGroupCfg(
+    cfg.observations["actor"] = ObservationGroupCfg(
       terms=new_policy_terms,
       concatenate_terms=True,
       enable_corruption=True,
@@ -122,7 +122,7 @@ def b1_flat_tracking_env_cfg(
   # Apply play mode overrides.
   if play:
     cfg.episode_length_s = int(1e9)
-    cfg.observations["policy"].enable_corruption = False
+    cfg.observations["actor"].enable_corruption = False
     cfg.events.pop("push_robot", None)
 
     # Disable RSI randomization.

@@ -10,11 +10,11 @@ from mjlab.asset_zoo.robots import (
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
-from mjlab.managers.manager_term_config import ObservationGroupCfg
+from mjlab.managers import ObservationGroupCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.tasks.cooldown.cooldown_env_cfg import make_cooldown_env_cfg
-from mjlab.managers.manager_term_config import ObservationTermCfg, RewardTermCfg
+from mjlab.managers import ObservationTermCfg, RewardTermCfg
 from mjlab.tasks.cooldown import mdp
 
 

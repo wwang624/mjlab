@@ -171,6 +171,23 @@ class JointPositionActionCfg(BaseActionCfg):
 
 
 @dataclass(kw_only=True)
+class JointPositionVelocityFFActionCfg(BaseActionCfg):
+  """Configuration for joint position control with velocity feedforward."""
+
+  use_default_offset: bool = True
+  velocity_feedforward_enable: bool = True
+  velocity_feedforward_ratio: float | dict[str, float] = 0.0
+  velocity_feedforward_alpha: float = 1.0
+  velocity_feedforward_clip: float | None = None
+
+  def __post_init__(self):
+    self.transmission_type = TransmissionType.JOINT
+
+  def build(self, env: ManagerBasedRlEnv) -> JointPositionVelocityFFAction:
+    return JointPositionVelocityFFAction(self, env)
+
+
+@dataclass(kw_only=True)
 class JointVelocityActionCfg(BaseActionCfg):
   """Configuration for joint velocity control."""
 
@@ -208,6 +225,89 @@ class JointPositionAction(BaseAction):
     target = self._processed_actions - encoder_bias
     self._entity.set_joint_position_target(target, joint_ids=self._target_ids)
 
+
+
+class JointPositionVelocityFFAction(BaseAction):
+  """Control joints via position targets with velocity feedforward."""
+
+  def __init__(self, cfg: JointPositionVelocityFFActionCfg, env: ManagerBasedRlEnv):
+    super().__init__(cfg=cfg, env=env)
+
+    if cfg.use_default_offset:
+      self._offset = self._entity.data.default_joint_pos[:, self._target_ids].clone()
+
+    self._ff_enable = bool(cfg.velocity_feedforward_enable)
+    self._ff_alpha = float(cfg.velocity_feedforward_alpha)
+    self._ff_alpha = max(0.0, min(1.0, self._ff_alpha))
+    ff_clip = cfg.velocity_feedforward_clip
+    self._ff_clip = float(ff_clip) if ff_clip is not None and ff_clip > 0.0 else None
+    self._ff_ratio = self._build_ratio(cfg.velocity_feedforward_ratio)
+
+    default_pos = self._entity.data.default_joint_pos[:, self._target_ids].clone()
+    self._last_target_pos = default_pos.clone()
+    self._target_vel_ff = torch.zeros_like(default_pos)
+    self._joint_vel_target = torch.zeros_like(default_pos)
+
+  def _build_ratio(self, ratio_cfg: float | dict[str, float]) -> torch.Tensor | float:
+    if isinstance(ratio_cfg, (float, int)):
+      return float(ratio_cfg)
+    if isinstance(ratio_cfg, dict):
+      ratio = torch.zeros(self.num_envs, self.action_dim, device=self.device)
+      index_list, _, value_list = resolve_matching_names_values(
+        ratio_cfg, self._target_names
+      )
+      if len(index_list) != self.action_dim:
+        raise ValueError(
+          "velocity_feedforward_ratio does not cover all joint targets. "
+          f"Expected {self.action_dim}, got {len(index_list)}."
+        )
+      ratio[:, index_list] = torch.tensor(value_list, device=self.device)
+      return ratio
+    raise ValueError(
+      f"Unsupported velocity_feedforward_ratio type: {type(ratio_cfg)}. "
+      "Supported types are float and dict."
+    )
+
+  def process_actions(self, actions: torch.Tensor):
+    self._raw_actions[:] = actions
+    self._processed_actions = self._raw_actions * self._scale + self._offset
+
+    if self._ff_enable:
+      target_joint_vel = (
+        self._processed_actions - self._last_target_pos
+      ) / self._env.step_dt
+      self._target_vel_ff += self._ff_alpha * (
+        target_joint_vel - self._target_vel_ff
+      )
+      if isinstance(self._ff_ratio, torch.Tensor):
+        joint_vel_target = self._target_vel_ff * self._ff_ratio
+      else:
+        joint_vel_target = self._target_vel_ff * self._ff_ratio
+      if self._ff_clip is not None:
+        joint_vel_target = torch.clamp(
+          joint_vel_target, -self._ff_clip, self._ff_clip
+        )
+      self._joint_vel_target = joint_vel_target
+
+    self._last_target_pos.copy_(self._processed_actions)
+
+  def apply_actions(self) -> None:
+    encoder_bias = self._entity.data.encoder_bias[:, self._target_ids]
+    target = self._processed_actions - encoder_bias
+    self._entity.set_joint_position_target(target, joint_ids=self._target_ids)
+    if self._ff_enable:
+      self._entity.set_joint_velocity_target(
+        self._joint_vel_target, joint_ids=self._target_ids
+      )
+
+  def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+    super().reset(env_ids=env_ids)
+    if env_ids is None:
+      env_ids = slice(None)
+    default_pos = self._entity.data.default_joint_pos[:, self._target_ids]
+    self._last_target_pos[env_ids] = default_pos[env_ids]
+    self._target_vel_ff[env_ids] = 0.0
+    self._joint_vel_target[env_ids] = 0.0
 
 class JointVelocityAction(BaseAction):
   """Control joints via velocity targets."""

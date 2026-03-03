@@ -1,6 +1,10 @@
 from mjlab.envs.mdp.actions.actions import JointEffortAction as JointEffortAction
 from mjlab.envs.mdp.actions.actions import JointEffortActionCfg as JointEffortActionCfg
 from mjlab.envs.mdp.actions.actions import JointPositionAction as JointPositionAction
+from mjlab.envs.mdp.actions.actions import JointPositionVelocityFFAction as JointPositionVelocityFFAction
+from mjlab.envs.mdp.actions.actions import (
+  JointPositionVelocityFFActionCfg as JointPositionVelocityFFActionCfg,
+)
 from mjlab.envs.mdp.actions.actions import (
   JointPositionActionCfg as JointPositionActionCfg,
 )

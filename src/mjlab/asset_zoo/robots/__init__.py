@@ -28,3 +28,10 @@ from mjlab.asset_zoo.robots.unitree_go1.go1_constants import (
 from mjlab.asset_zoo.robots.unitree_go1.go1_constants import (
   get_go1_robot_cfg as get_go1_robot_cfg,
 )
+
+from mjlab.asset_zoo.robots.saya_12dof.saya_12dof_constants import (
+  SAYA_12DOF_ACTION_SCALE as SAYA_12DOF_ACTION_SCALE,
+)
+from mjlab.asset_zoo.robots.saya_12dof.saya_12dof_constants import (
+  get_saya_12dof_robot_cfg as get_saya_12dof_robot_cfg,
+)

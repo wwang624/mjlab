@@ -6,7 +6,7 @@ experiments remain isolated.
 
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
-from mjlab.managers.manager_term_config import (
+from mjlab.managers import (
   ActionTermCfg,
   CommandTermCfg,
   EventTermCfg,
@@ -120,7 +120,7 @@ def make_cooldown_env_cfg() -> ManagerBasedRlEnvCfg:
 
   actions: dict[str, ActionTermCfg] = {
     "joint_pos": JointPositionActionCfg(
-      asset_name="robot",
+      entity_name="robot",
       actuator_names=(".*",),
       scale=0.25,
       use_default_offset=True,
@@ -133,7 +133,7 @@ def make_cooldown_env_cfg() -> ManagerBasedRlEnvCfg:
 
   commands: dict[str, CommandTermCfg] = {
     "motion": MotionCommandCfg(
-      asset_name="robot",
+      entity_name="robot",
       resampling_time_range=(1.0e9, 1.0e9),
       debug_vis=True,
       pose_range={
@@ -333,7 +333,7 @@ def make_cooldown_env_cfg() -> ManagerBasedRlEnvCfg:
     terminations=terminations,
     viewer=ViewerConfig(
       origin_type=ViewerConfig.OriginType.ASSET_BODY,
-      asset_name="robot",
+      entity_name="robot",
       body_name="",  # Set per-robot.
       distance=3.0,
       elevation=-5.0,

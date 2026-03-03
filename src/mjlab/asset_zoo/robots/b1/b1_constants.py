@@ -62,43 +62,43 @@ KNEES_BENT_KEYFRAME = EntityCfg.InitialStateCfg(
 
 # PD gains (kp/kd) applied via MuJoCo built-in position actuators. Tune as needed.
 B1_ACTUATOR_HIP_PITCH_ROLL = BuiltinPositionActuatorCfg(
-  joint_names_expr=(".*_hip_pitch_joint", ".*_hip_roll_joint"),
+  target_names_expr=(".*_hip_pitch_joint", ".*_hip_roll_joint"),
   stiffness=277.033,
   damping=17.6365,
   effort_limit=127.5,
 )
 B1_ACTUATOR_HIP_YAW = BuiltinPositionActuatorCfg(
-  joint_names_expr=(".*_hip_yaw_joint",),
+  target_names_expr=(".*_hip_yaw_joint",),
   stiffness=123.894,
   damping=7.88732,
   effort_limit=76.5,
 )
 B1_ACTUATOR_KNEE = BuiltinPositionActuatorCfg(
-  joint_names_expr=(".*_knee_joint",),
+  target_names_expr=(".*_knee_joint",),
   stiffness=277.033,
   damping=17.6365,
   effort_limit=127.5,
 )
 B1_ACTUATOR_ANKLE = BuiltinPositionActuatorCfg(
-  joint_names_expr=(".*_ankle_pitch_joint", ".*_ankle_roll_joint"),
+  target_names_expr=(".*_ankle_pitch_joint", ".*_ankle_roll_joint"),
   stiffness=319.837,
   damping=20.3614,
   effort_limit=45.9,
 )
 B1_ACTUATOR_WAIST_YAW = BuiltinPositionActuatorCfg(
-  joint_names_expr=("waist_yaw_joint",),
+  target_names_expr=("waist_yaw_joint",),
   stiffness=123.894,
   damping=7.88732,
   effort_limit=76.5,
 )
 B1_ACTUATOR_WAIST_PITCH_ROLL = BuiltinPositionActuatorCfg(
-  joint_names_expr=("waist_pitch_joint", "waist_roll_joint"),
+  target_names_expr=("waist_pitch_joint", "waist_roll_joint"),
   stiffness=253.93,
   damping=16.1657,
   effort_limit=51.0,
 )
 B1_ACTUATOR_SHOULDER = BuiltinPositionActuatorCfg(
-  joint_names_expr=(
+  target_names_expr=(
     ".*_shoulder_pitch_joint",
     ".*_shoulder_roll_joint",
   ),
@@ -107,7 +107,7 @@ B1_ACTUATOR_SHOULDER = BuiltinPositionActuatorCfg(
   effort_limit=68.0,
 )
 B1_ACTUATOR_SHOULDER_YAW = BuiltinPositionActuatorCfg(
-  joint_names_expr=(
+  target_names_expr=(
     ".*_shoulder_yaw_joint",
   ),
   stiffness=284.245,
@@ -115,13 +115,13 @@ B1_ACTUATOR_SHOULDER_YAW = BuiltinPositionActuatorCfg(
   effort_limit=68.0,
 )
 B1_ACTUATOR_ELBOW = BuiltinPositionActuatorCfg(
-  joint_names_expr=(".*_elbow_joint",),
+  target_names_expr=(".*_elbow_joint",),
   stiffness=284.245,
   damping=18.0956,
   effort_limit=68.0,
 )
 B1_ACTUATOR_WRIST = BuiltinPositionActuatorCfg(
-  joint_names_expr=(".*_wrist_roll_joint", ".*_wrist_pitch_joint", ".*_wrist_yaw_joint"),
+  target_names_expr=(".*_wrist_roll_joint", ".*_wrist_pitch_joint", ".*_wrist_yaw_joint"),
   stiffness=63.1655,
   damping=4.02124,
   effort_limit=9.775,

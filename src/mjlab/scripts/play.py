@@ -1,10 +1,11 @@
 """Script to play RL agent with RSL-RL."""
 
+import json
 import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import torch
 import tyro
@@ -12,6 +13,7 @@ from rsl_rl.runners import OnPolicyRunner
 
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
+from mjlab.rl.exporter_utils import attach_metadata_to_onnx, get_base_metadata
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.utils.os import get_play_checkpoint_path
@@ -27,6 +29,7 @@ class PlayConfig:
   run_path: str | None = None
   checkpoint_name: str | None = None
   checkpoint_file: str | None = None
+  export_onnx: Annotated[bool, tyro.conf.FlagConversionOff] = False
   motion_file: str | None = None
   num_envs: int | None = None
   device: str | None = None
@@ -41,6 +44,62 @@ class PlayConfig:
 
   # Internal flag used by demo script.
   _demo_mode: tyro.conf.Suppress[bool] = False
+
+
+def _load_log_entries(note_path: Path) -> list[dict[str, str]]:
+  entries: list[dict[str, str]] = []
+  current: dict[str, str] = {}
+
+  def flush() -> None:
+    if current:
+      entries.append(current.copy())
+      current.clear()
+
+  try:
+    lines = note_path.read_text(encoding="utf-8").splitlines()
+  except OSError:
+    return entries
+
+  for raw in lines:
+    line = raw.strip()
+    if not line:
+      continue
+    if line == "----":
+      flush()
+      continue
+    if line.startswith("{") and line.endswith("}"):
+      try:
+        payload = json.loads(line)
+        if isinstance(payload, dict):
+          entries.append({k: str(v) for k, v in payload.items()})
+      except json.JSONDecodeError:
+        pass
+      continue
+    if ":" in line:
+      key, value = line.split(":", 1)
+      current[key.strip()] = value.strip()
+      continue
+    if "note" in current:
+      current["note"] = f"{current['note']} {line}"
+
+  flush()
+  return entries
+
+
+def _print_experiment_note(experiment: str, run_dir: str) -> None:
+  note_path = Path("logs") / "log.txt"
+  if not note_path.exists():
+    return
+  entries = _load_log_entries(note_path)
+  for payload in reversed(entries):
+    if (
+      payload.get("experiment") == experiment
+      and payload.get("run_dir") == run_dir
+      and payload.get("note")
+    ):
+      note = payload["note"].replace("\\n", "\n")
+      print(f"[INFO] Experiment note: {note}")
+      return
 
 
 def run_play(task_id: str, cfg: PlayConfig):
@@ -142,6 +201,7 @@ def run_play(task_id: str, cfg: PlayConfig):
         f"[INFO]: Loading checkpoint: {checkpoint_name} (run: {run_id}, {cached_str})"
       )
     log_dir = resume_path.parent
+    _print_experiment_note(agent_cfg.experiment_name, log_dir.name)
 
   if cfg.num_envs is not None:
     env_cfg.scene.num_envs = cfg.num_envs
@@ -194,6 +254,20 @@ def run_play(task_id: str, cfg: PlayConfig):
       str(resume_path), load_cfg={"actor": True}, strict=True, map_location=device
     )
     policy = runner.get_inference_policy(device=device)
+    if cfg.export_onnx:
+      if log_dir is None:
+        raise RuntimeError("export_onnx requires a resolved log_dir.")
+      export_dir = log_dir / "exported"
+      export_dir.mkdir(parents=True, exist_ok=True)
+      filename = f"{resume_path.stem}.onnx"
+      if hasattr(runner, "export_policy_to_onnx"):
+        runner.export_policy_to_onnx(str(export_dir), filename=filename)
+        onnx_path = export_dir / filename
+        metadata = get_base_metadata(env.unwrapped, "local")
+        attach_metadata_to_onnx(str(onnx_path), metadata)
+        print(f"[INFO]: Exported ONNX to {onnx_path}")
+      else:
+        print("[WARN]: Runner does not support ONNX export; skipping.")
 
   # Handle "auto" viewer selection.
   if cfg.viewer == "auto":
