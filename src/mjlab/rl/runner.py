@@ -11,6 +11,11 @@ class MjlabOnPolicyRunner(OnPolicyRunner):
 
   env: RslRlVecEnvWrapper
 
+  def __init__(self, env, train_cfg, log_dir=None, device="cpu"):
+    train_cfg = dict(train_cfg)
+    train_cfg.pop("residual", None)
+    super().__init__(env, train_cfg, log_dir, device)
+
   def export_policy_to_onnx(
     self, path: str, filename: str = "policy.onnx", verbose: bool = False
   ) -> None:

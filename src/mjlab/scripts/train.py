@@ -3,6 +3,7 @@
 import logging
 import os
 import sys
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -67,6 +68,48 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
     print(
       f"[INFO] Resample type: {cfg.env.commands['motion'].sampling_mode}"
     )  # type: ignore
+
+  if cfg.agent.residual.enabled:
+    if "twist" not in cfg.env.commands:
+      raise ValueError(
+        "Residual post-training is currently supported only for velocity tasks."
+      )
+    from mjlab.tasks.velocity.rl.runner import configure_velocity_residual_env
+
+    configure_velocity_residual_env(cfg.env, cfg.agent.residual)
+    terrain_type = None
+    has_randomize_terrain = False
+    fell_over_limit = None
+    delay_range = None
+    if cfg.env.scene.terrain is not None:
+      terrain_type = cfg.env.scene.terrain.terrain_type
+      has_randomize_terrain = "randomize_terrain" in cfg.env.events
+    if "fell_over" in cfg.env.terminations:
+      fell_over_limit = cfg.env.terminations["fell_over"].params.get("limit_angle")
+    robot_cfg = cfg.env.scene.entities.get("robot")
+    if (
+      robot_cfg is not None
+      and robot_cfg.articulation is not None
+      and len(robot_cfg.articulation.actuators) > 0
+    ):
+      first_actuator = robot_cfg.articulation.actuators[0]
+      delay_min = getattr(first_actuator, "delay_min_lag", None)
+      delay_max = getattr(first_actuator, "delay_max_lag", None)
+      delay_range = (delay_min, delay_max)
+    print(
+      "[INFO] Residual post-training enabled: "
+      f"base_checkpoint_path={cfg.agent.residual.base_checkpoint_path}, "
+      f"action_scale={cfg.agent.residual.action_scale}, "
+      f"base_obs_group={cfg.agent.residual.base_obs_group}, "
+      f"residual_obs_group={cfg.agent.residual.residual_obs_group}"
+    )
+    print(
+      "[INFO] Residual env summary: "
+      f"terrain_type={terrain_type}, "
+      f"has_randomize_terrain={has_randomize_terrain}, "
+      f"fell_over_limit={fell_over_limit}, "
+      f"actuator_delay={delay_range}"
+    )
 
   print(f"[INFO] Training with: device={device}, seed={seed}, rank={rank}")
 
@@ -145,6 +188,7 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
 
   agent_cfg = asdict(cfg.agent)
   env_cfg = asdict(cfg.env)
+  runner_agent_cfg = deepcopy(agent_cfg)
 
   runner_cls = load_runner_cls(task_id)
   if runner_cls is None:
@@ -154,7 +198,7 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
   if is_tracking_task:
     runner_kwargs["registry_name"] = registry_name
 
-  runner = runner_cls(env, agent_cfg, str(log_dir), device, **runner_kwargs)
+  runner = runner_cls(env, runner_agent_cfg, str(log_dir), device, **runner_kwargs)
 
   add_wandb_tags(cfg.agent.wandb_tags)
   runner.add_git_repo_to_log(__file__)

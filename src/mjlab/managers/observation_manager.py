@@ -1,7 +1,7 @@
 """Observation manager for computing observations."""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Literal, Sequence
 
 import numpy as np
@@ -88,6 +88,13 @@ class ObservationGroupCfg:
   """Whether to apply noise corruption to observations. Set to True during
   training for domain randomization, False during evaluation."""
 
+  share_terms_from: str | None = None
+  """Optionally reuse pre-delay noisy terms from another group.
+
+  When set, matching terms (same name, function, params, and noise config)
+  will share the same corrupted values before delay/history are applied.
+  """
+
   history_length: int | None = None
   """Group-level history length override. If set, applies to all terms in
   this group. If None, each term uses its own ``history_length`` setting."""
@@ -146,6 +153,8 @@ class ObservationManager(ManagerBase):
         self._group_obs_dim[group_name] = group_term_dims
 
     self._obs_buffer: dict[str, torch.Tensor | dict[str, torch.Tensor]] | None = None
+    self._group_obs_term_base_buffer: dict[str, dict[str, torch.Tensor]] | None = None
+    self._group_obs_term_buffer: dict[str, dict[str, torch.Tensor]] | None = None
 
   def __str__(self) -> str:
     msg = f"<ObservationManager> contains {len(self._group_obs_term_names)} groups.\n"
@@ -311,6 +320,8 @@ class ObservationManager(ManagerBase):
       return self._obs_buffer
 
     obs_buffer: dict[str, torch.Tensor | dict[str, torch.Tensor]] = dict()
+    self._group_obs_term_base_buffer = {}
+    self._group_obs_term_buffer = {}
     for group_name in self._group_obs_term_names:
       obs_buffer[group_name] = self.compute_group(group_name, update_history)
     self._obs_buffer = obs_buffer
@@ -319,24 +330,90 @@ class ObservationManager(ManagerBase):
   def compute_group(
     self, group_name: str, update_history: bool = False
   ) -> torch.Tensor | dict[str, torch.Tensor]:
+    if not update_history and self._obs_buffer is not None:
+      cached = self._obs_buffer.get(group_name)
+      if cached is not None:
+        if self._group_obs_term_base_buffer is None:
+          self._group_obs_term_base_buffer = {}
+        if self._group_obs_term_buffer is None:
+          self._group_obs_term_buffer = {}
+        self._group_obs_term_base_buffer.setdefault(group_name, {})
+        self._group_obs_term_buffer.setdefault(group_name, {})
+        if self._group_obs_concatenate[group_name]:
+          concat_dim = self._group_obs_concatenate_dim[group_name]
+          if concat_dim >= 0:
+            term_dim_index = concat_dim - 1
+          else:
+            term_dim_index = concat_dim
+          term_dims = self._group_obs_term_dim[group_name]
+          sizes = [int(dims[term_dim_index]) for dims in term_dims]
+          parts = torch.split(cached, sizes, dim=concat_dim)
+          for term_name, term_dims, part in zip(
+            self._group_obs_term_names[group_name], term_dims, parts, strict=False
+          ):
+            term = part.reshape((self._env.num_envs,) + tuple(term_dims))
+            self._group_obs_term_buffer[group_name][term_name] = term
+            self._group_obs_term_base_buffer[group_name][term_name] = term
+        else:
+          assert isinstance(cached, dict)
+          for term_name, term in cached.items():
+            self._group_obs_term_buffer[group_name][term_name] = term
+            self._group_obs_term_base_buffer[group_name][term_name] = term
+        return cached
     group_cfg = self.cfg[group_name]
+    share_from = group_cfg.share_terms_from
+    if share_from == group_name:
+      raise ValueError(f"Observation group '{group_name}' cannot share terms with itself.")
+    if share_from is not None:
+      if self._group_obs_term_base_buffer is None:
+        self._group_obs_term_base_buffer = {}
+      if share_from not in self._group_obs_term_base_buffer:
+        self.compute_group(share_from, update_history)
+    if self._group_obs_term_base_buffer is None:
+      self._group_obs_term_base_buffer = {}
+    if self._group_obs_term_buffer is None:
+      self._group_obs_term_buffer = {}
+    self._group_obs_term_base_buffer.setdefault(group_name, {})
+    self._group_obs_term_buffer.setdefault(group_name, {})
+    shared_base = (
+      self._group_obs_term_base_buffer.get(share_from, {}) if share_from else {}
+    )
+    shared_cfgs = self._group_obs_term_cfg_map.get(share_from, {}) if share_from else {}
     group_term_names = self._group_obs_term_names[group_name]
     group_obs: dict[str, torch.Tensor] = {}
     obs_terms = zip(
       group_term_names, self._group_obs_term_cfgs[group_name], strict=False
     )
     for term_name, term_cfg in obs_terms:
-      obs: torch.Tensor = term_cfg.func(self._env, **term_cfg.params).clone()
-      if isinstance(term_cfg.noise, noise_cfg.NoiseCfg):
-        obs = term_cfg.noise.apply(obs)
-      elif isinstance(term_cfg.noise, noise_cfg.NoiseModelCfg):
-        obs = self._group_obs_class_instances[term_name](obs)
-      if term_cfg.clip:
-        obs = obs.clip_(min=term_cfg.clip[0], max=term_cfg.clip[1])
-      if term_cfg.scale is not None:
-        scale = term_cfg.scale
-        assert isinstance(scale, torch.Tensor)
-        obs = obs.mul_(scale)
+      use_shared = False
+      if share_from is not None and term_name in shared_base:
+        shared_cfg = shared_cfgs.get(term_name)
+        if (
+          shared_cfg is not None
+          and term_cfg.func is shared_cfg.func
+          and term_cfg.params == shared_cfg.params
+          and self._noise_cfg_equal(term_cfg.noise, shared_cfg.noise)
+          and term_cfg.clip == shared_cfg.clip
+          and self._scale_equal(term_cfg.scale, shared_cfg.scale)
+        ):
+          obs = shared_base[term_name].clone()
+          use_shared = True
+
+      if not use_shared:
+        obs = term_cfg.func(self._env, **term_cfg.params).clone()
+        if isinstance(term_cfg.noise, noise_cfg.NoiseCfg):
+          obs = term_cfg.noise.apply(obs)
+        elif isinstance(term_cfg.noise, noise_cfg.NoiseModelCfg):
+          obs = self._group_obs_class_instances[term_name](obs)
+        if term_cfg.clip:
+          obs = obs.clip_(min=term_cfg.clip[0], max=term_cfg.clip[1])
+        if term_cfg.scale is not None:
+          scale = term_cfg.scale
+          assert isinstance(scale, torch.Tensor)
+          obs = obs.mul_(scale)
+        self._group_obs_term_base_buffer[group_name][term_name] = obs
+      else:
+        self._group_obs_term_base_buffer[group_name][term_name] = obs
 
       # Check for NaN/Inf before delay/history buffers (per-term checking).
       if group_cfg.nan_check_per_term and group_cfg.nan_policy != "disabled":
@@ -359,6 +436,7 @@ class ObservationManager(ManagerBase):
           group_obs[term_name] = circular_buffer.buffer
       else:
         group_obs[term_name] = obs
+      self._group_obs_term_buffer[group_name][term_name] = group_obs[term_name]
 
     # Final NaN check for non-per-term checking.
     if not group_cfg.nan_check_per_term and group_cfg.nan_policy != "disabled":
@@ -389,6 +467,7 @@ class ObservationManager(ManagerBase):
     self._group_obs_term_names: dict[str, list[str]] = dict()
     self._group_obs_term_dim: dict[str, list[tuple[int, ...]]] = dict()
     self._group_obs_term_cfgs: dict[str, list[ObservationTermCfg]] = dict()
+    self._group_obs_term_cfg_map: dict[str, dict[str, ObservationTermCfg]] = dict()
     self._group_obs_class_term_cfgs: dict[str, list[ObservationTermCfg]] = dict()
     self._group_obs_concatenate: dict[str, bool] = dict()
     self._group_obs_concatenate_dim: dict[str, int] = dict()
@@ -405,6 +484,7 @@ class ObservationManager(ManagerBase):
       self._group_obs_term_names[group_name] = list()
       self._group_obs_term_dim[group_name] = list()
       self._group_obs_term_cfgs[group_name] = list()
+      self._group_obs_term_cfg_map[group_name] = {}
       self._group_obs_class_term_cfgs[group_name] = list()
       group_entry_delay_buffer: dict[str, DelayBuffer] = dict()
       group_entry_history_buffer: dict[str, CircularBuffer] = dict()
@@ -434,6 +514,7 @@ class ObservationManager(ManagerBase):
           term_cfg.flatten_history_dim = group_cfg.flatten_history_dim
         self._group_obs_term_names[group_name].append(term_name)
         self._group_obs_term_cfgs[group_name].append(term_cfg)
+        self._group_obs_term_cfg_map[group_name][term_name] = term_cfg
         if hasattr(term_cfg.func, "reset") and callable(term_cfg.func.reset):
           self._group_obs_class_term_cfgs[group_name].append(term_cfg)
 
@@ -483,3 +564,36 @@ class ObservationManager(ManagerBase):
         self._group_obs_term_dim[group_name].append(obs_dims[1:])
       self._group_obs_term_delay_buffer[group_name] = group_entry_delay_buffer
       self._group_obs_term_history_buffer[group_name] = group_entry_history_buffer
+
+  @staticmethod
+  def _scale_equal(left: object, right: object) -> bool:
+    if left is None and right is None:
+      return True
+    if left is None or right is None:
+      return False
+    if isinstance(left, torch.Tensor) and isinstance(right, torch.Tensor):
+      return torch.equal(left, right)
+    return left == right
+
+  @classmethod
+  def _noise_cfg_equal(cls, left: object, right: object) -> bool:
+    if left is right:
+      return True
+    if left is None or right is None:
+      return False
+    if type(left) is not type(right):
+      return False
+    if isinstance(left, (noise_cfg.NoiseCfg, noise_cfg.NoiseModelCfg)):
+      for field in fields(left):
+        if not field.init:
+          continue
+        left_val = getattr(left, field.name)
+        right_val = getattr(right, field.name)
+        if isinstance(left_val, (noise_cfg.NoiseCfg, noise_cfg.NoiseModelCfg)):
+          if not cls._noise_cfg_equal(left_val, right_val):
+            return False
+        else:
+          if left_val != right_val:
+            return False
+      return True
+    return left == right

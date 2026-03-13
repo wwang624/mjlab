@@ -44,6 +44,21 @@ def foot_contact_forces(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tenso
   return torch.sign(forces_flat) * torch.log1p(torch.abs(forces_flat))
 
 
+def residual_base_action(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Current action produced by the frozen base policy for residual post-training."""
+  return env.get_residual_base_action()
+
+
+def residual_last_base_action(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Base-policy action applied on the previous control step."""
+  return env.get_last_base_actions()
+
+
+def residual_last_total_action(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Combined base+residual action applied on the previous control step."""
+  return env.get_last_total_actions()
+
+
 def saya_actor_obs(
   env: ManagerBasedRlEnv,
   command_name: str = "twist",

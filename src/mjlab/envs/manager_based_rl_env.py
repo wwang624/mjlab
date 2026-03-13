@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 import mujoco
 import numpy as np
@@ -130,6 +130,13 @@ class ManagerBasedRlEnvCfg:
   When True (default), reward values are scaled by step_dt to normalize cumulative
   episodic rewards across different simulation frequencies. Set to False for
   algorithms that expect unscaled reward signals (e.g., HER, static reward scaling).
+  """
+
+  residual_post_training_profile: str | None = None
+  """Optional named residual post-training profile applied by task-specific helpers.
+
+  This must be a normal dataclass field instead of a dynamically attached
+  attribute so that CLI parsing and config reconstruction preserve it.
   """
 
 
@@ -276,6 +283,15 @@ class ManagerBasedRlEnv:
     # Action and observation managers.
     self.action_manager = ActionManager(self.cfg.actions, self)
     print_info(f"[INFO] {self.action_manager}")
+
+    self._residual_base_policy: Callable[[torch.Tensor], torch.Tensor] | None = None
+    self._residual_base_obs_group: str | None = None
+    self._residual_base_action: torch.Tensor | None = None
+    self._residual_action_scale = 1.0
+    action_shape = (self.num_envs, self.action_manager.total_action_dim)
+    self.last_base_actions = torch.zeros(action_shape, device=self.device)
+    self.last_total_actions = torch.zeros_like(self.last_base_actions)
+
     self.observation_manager = ObservationManager(self.cfg.observations, self)
     print_info(f"[INFO] {self.observation_manager}")
 
@@ -313,10 +329,85 @@ class ManagerBasedRlEnv:
     if seed is not None:
       self.seed(seed)
     self._reset_idx(env_ids)
+    self.clear_residual_base_action_cache()
     self.scene.write_data_to_sim()
     self.sim.forward()
     self.obs_buf = self.observation_manager.compute(update_history=True)
     return self.obs_buf, self.extras
+
+  def configure_residual_base_policy(
+    self,
+    policy: Callable[[torch.Tensor], torch.Tensor] | None,
+    obs_group: str = "base_actor",
+    action_scale: float = 1.0,
+  ) -> None:
+    """Configure a frozen base policy used to generate additive base actions."""
+    self._residual_base_policy = policy
+    self._residual_base_obs_group = obs_group if policy is not None else None
+    self._residual_action_scale = action_scale
+    self.clear_residual_base_action_cache()
+
+  def clear_residual_base_action_cache(self) -> None:
+    self._residual_base_action = None
+
+  def reset_residual_action_history(
+    self, env_ids: torch.Tensor | slice | None = None
+  ) -> None:
+    if env_ids is None:
+      env_ids = slice(None)
+    self.last_base_actions[env_ids] = 0.0
+    self.last_total_actions[env_ids] = 0.0
+
+  def update_residual_action_history(
+    self, base_action: torch.Tensor, total_action: torch.Tensor
+  ) -> None:
+    self.last_base_actions.copy_(base_action.detach())
+    self.last_total_actions.copy_(total_action.detach())
+
+  def get_last_base_actions(self) -> torch.Tensor:
+    return self.last_base_actions
+
+  def get_last_total_actions(self) -> torch.Tensor:
+    return self.last_total_actions
+
+  def get_residual_base_action(self) -> torch.Tensor:
+    """Return cached base action for the current state, computing it if needed."""
+    if self._residual_base_action is not None:
+      return self._residual_base_action
+
+    if self._residual_base_policy is None or self._residual_base_obs_group is None:
+      self._residual_base_action = torch.zeros(
+        (self.num_envs, self.action_manager.total_action_dim),
+        device=self.device,
+      )
+      return self._residual_base_action
+
+    base_obs = self.observation_manager.compute_group(
+      self._residual_base_obs_group, update_history=False
+    )
+    if not isinstance(base_obs, torch.Tensor):
+      raise TypeError(
+        f"Residual base observation group '{self._residual_base_obs_group}' must be concatenated."
+      )
+    with torch.no_grad():
+      policy = self._residual_base_policy
+      policy_input = base_obs
+      if isinstance(policy, torch.nn.Module):
+        policy_device = self.device
+        first_tensor = next(policy.parameters(), None)
+        if first_tensor is None:
+          first_tensor = next(policy.buffers(), None)
+        if first_tensor is not None:
+          policy_device = str(first_tensor.device)
+        if policy_device != self.device:
+          policy.to(self.device)
+          policy_device = self.device
+        if policy_input.device.type != torch.device(policy_device).type or (
+          policy_input.device.index != torch.device(policy_device).index
+        ):
+          policy_input = policy_input.to(policy_device)
+      self._residual_base_action = policy(policy_input).to(self.device)
+    return self._residual_base_action
 
   def step(self, action: torch.Tensor) -> types.VecEnvStepReturn:
     """Run one environment step: apply actions, simulate, compute RL signals.
@@ -347,7 +438,15 @@ class ManagerBasedRlEnv:
       (``write_root_state_to_sim``, ``write_joint_state_to_sim``, etc.).
       See :ref:`faq` for details.
     """
-    self.action_manager.process_action(action.to(self.device))
+    action = action.to(self.device)
+    action = action * self._residual_action_scale
+    base_action = torch.zeros_like(action)
+    if self._residual_base_policy is not None:
+      base_action = self.get_residual_base_action()
+      action = action + base_action
+    self.action_manager.process_action(action)
+    self.update_residual_action_history(base_action, action)
+    self.clear_residual_base_action_cache()
 
     for _ in range(self.cfg.decimation):
       self._sim_step_counter += 1
@@ -386,6 +485,7 @@ class ManagerBasedRlEnv:
     if "interval" in self.event_manager.available_modes:
       self.event_manager.apply(mode="interval", dt=self.step_dt)
 
+    self.clear_residual_base_action_cache()
     self.obs_buf = self.observation_manager.compute(update_history=True)
 
     return (
@@ -483,6 +583,7 @@ class ManagerBasedRlEnv:
     # action manager.
     info = self.action_manager.reset(env_ids)
     self.extras["log"].update(info)
+    self.reset_residual_action_history(env_ids)
     # rewards manager.
     info = self.reward_manager.reset(env_ids)
     self.extras["log"].update(info)

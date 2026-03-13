@@ -94,27 +94,19 @@ class MotionTrackingOnPolicyRunner(MjlabOnPolicyRunner):
     if self.logger.logger_type in ["wandb"]:
       policy_num = int(path.split("model_")[1].split(".")[0])
       if policy_num and policy_num % 2000 == 0:
-        policy_path = os.path.join(os.path.dirname(path.split("model")[0]), "exported")
+        policy_path = os.path.join(
+          os.path.dirname(path.split("model")[0]), "exported"
+        )
         policy_path_dir = path.split("/")[-1]
         filename = policy_path_dir.split(".")[0] + ".onnx"
-        if self.alg.policy.actor_obs_normalization:
-          normalizer = self.alg.policy.actor_obs_normalizer
-        else:
-          normalizer = None
-        export_motion_policy_as_onnx(
-          self.env.unwrapped,
-          self.alg.policy,
-          normalizer=normalizer,
-          path=policy_path,
-          filename=filename,
-        )
-        attach_onnx_metadata(
-          self.env.unwrapped,
-          wandb.run.name,  # type: ignore
-          path=policy_path,
-          filename=filename,
-        )
-        wandb.save(policy_path + filename, base_path=os.path.dirname(policy_path))
+        self.export_policy_to_onnx(policy_path, filename)
+        run_name: str = (
+          wandb.run.name if wandb.run else "local"
+        )  # type: ignore[assignment]
+        onnx_path = os.path.join(policy_path, filename)
+        metadata = get_base_metadata(self.env.unwrapped, run_name)
+        attach_metadata_to_onnx(onnx_path, metadata)
+        wandb.save(onnx_path, base_path=os.path.dirname(policy_path))
 
         # link the artifact registry to this run
         if self.registry_name is not None:

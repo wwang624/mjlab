@@ -259,6 +259,12 @@ def feet_slip(
   return cost
 
 
+def residual_action_l2(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Penalize residual action magnitude (L2), using last applied actions."""
+  residual = env.get_last_total_actions() - env.get_last_base_actions()
+  return torch.sum(torch.square(residual), dim=1)
+
+
 def soft_landing(
   env: ManagerBasedRlEnv,
   sensor_name: str,

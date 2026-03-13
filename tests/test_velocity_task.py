@@ -2,10 +2,16 @@
 
 import pytest
 
+from mjlab.actuator import DelayedActuatorCfg
 from mjlab.asset_zoo.robots import G1_ACTION_SCALE, GO1_ACTION_SCALE
 from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.rl import ResidualPolicyCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
+from mjlab.tasks.velocity.config.saya_12dof.env_cfgs import (
+  _apply_saya_12dof_randomization_profile,
+)
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
+from mjlab.tasks.velocity.rl.runner import configure_velocity_residual_env
 
 
 @pytest.fixture(scope="module")
@@ -192,3 +198,107 @@ def test_go1_velocity_has_correct_action_scale(
     assert joint_pos_action.scale == GO1_ACTION_SCALE, (
       f"Task {task_id} action scale mismatch, expected GO1_ACTION_SCALE"
     )
+
+
+def test_saya_12dof_flat_matches_paper_moderate_profile() -> None:
+  cfg = load_env_cfg("Mjlab-Velocity-Flat-Saya-12DoF")
+
+  assert cfg.observations["actor"].history_length == 1
+  assert cfg.observations["critic"].history_length == 1
+
+  actor_terms = cfg.observations["actor"].terms
+  assert actor_terms["base_ang_vel"].noise is not None
+  assert actor_terms["base_ang_vel"].noise.n_min == pytest.approx(-0.2)
+  assert actor_terms["base_ang_vel"].noise.n_max == pytest.approx(0.2)
+  assert actor_terms["projected_gravity"].noise is not None
+  assert actor_terms["projected_gravity"].noise.n_min == pytest.approx(-0.05)
+  assert actor_terms["projected_gravity"].noise.n_max == pytest.approx(0.05)
+  assert actor_terms["joint_pos"].noise is not None
+  assert actor_terms["joint_pos"].noise.n_min == pytest.approx(-0.01)
+  assert actor_terms["joint_pos"].noise.n_max == pytest.approx(0.01)
+  assert actor_terms["joint_vel"].noise is not None
+  assert actor_terms["joint_vel"].noise.n_min == pytest.approx(-0.5)
+  assert actor_terms["joint_vel"].noise.n_max == pytest.approx(0.5)
+
+  reset_base_params = cfg.events["reset_base"].params
+  assert reset_base_params["pose_range"]["roll"] == pytest.approx((-0.1, 0.1))
+  assert reset_base_params["pose_range"]["pitch"] == pytest.approx((-0.1, 0.1))
+  assert reset_base_params["velocity_range"]["x"] == pytest.approx((-0.5, 0.5))
+  assert reset_base_params["velocity_range"]["y"] == pytest.approx((-0.5, 0.5))
+  assert reset_base_params["velocity_range"]["z"] == pytest.approx((-0.2, 0.2))
+  assert reset_base_params["velocity_range"]["roll"] == pytest.approx((-0.52, 0.52))
+  assert reset_base_params["velocity_range"]["pitch"] == pytest.approx((-0.52, 0.52))
+  assert reset_base_params["velocity_range"]["yaw"] == pytest.approx((-0.78, 0.78))
+
+  assert cfg.events["push_robot"].params["velocity_range"]["z"] == pytest.approx((-0.2, 0.2))
+  assert cfg.events["foot_friction"].params["ranges"] == pytest.approx((0.3, 1.6))
+  assert cfg.events["encoder_bias"].params["bias_range"] == pytest.approx((-0.01, 0.01))
+  assert cfg.events["base_com"].params["ranges"][0] == pytest.approx((-0.025, 0.025))
+  assert cfg.events["base_com"].params["ranges"][1] == pytest.approx((-0.05, 0.05))
+  assert cfg.events["base_com"].params["ranges"][2] == pytest.approx((-0.05, 0.05))
+  assert cfg.terminations["fell_over"].params["limit_angle"] == pytest.approx(0.8)
+
+  robot_cfg = cfg.scene.entities["robot"]
+  assert robot_cfg.articulation is not None
+  assert all(isinstance(actuator_cfg, DelayedActuatorCfg) for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(actuator_cfg.delay_target == "position" for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(actuator_cfg.delay_min_lag == 0 for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(actuator_cfg.delay_max_lag == 3 for actuator_cfg in robot_cfg.articulation.actuators)
+
+
+def test_saya_12dof_residual_uses_aggressive_profile_and_mild_terrain() -> None:
+  cfg = load_env_cfg("Mjlab-Velocity-Flat-Saya-12DoF")
+
+  configure_velocity_residual_env(cfg, ResidualPolicyCfg(enabled=True))
+
+  assert cfg.scene.terrain is not None
+  assert cfg.scene.terrain.terrain_type == "generator"
+  assert cfg.scene.terrain.terrain_generator is not None
+  assert cfg.scene.terrain.terrain_generator.curriculum is False
+  assert set(cfg.scene.terrain.terrain_generator.sub_terrains) == {
+    "flat",
+    "surface_noise",
+    "low_steps",
+  }
+  surface_noise = cfg.scene.terrain.terrain_generator.sub_terrains["surface_noise"]
+  assert surface_noise.noise_range == pytest.approx((0.0, 0.01))
+  low_steps = cfg.scene.terrain.terrain_generator.sub_terrains["low_steps"]
+  assert low_steps.obstacle_height_range == pytest.approx((0.01, 0.01))
+
+  reset_base_params = cfg.events["reset_base"].params
+  assert reset_base_params["pose_range"]["roll"] == pytest.approx((-0.15, 0.15))
+  assert reset_base_params["pose_range"]["pitch"] == pytest.approx((-0.15, 0.15))
+  assert reset_base_params["velocity_range"]["x"] == pytest.approx((-0.75, 0.75))
+  assert reset_base_params["velocity_range"]["y"] == pytest.approx((-0.75, 0.75))
+  assert reset_base_params["velocity_range"]["z"] == pytest.approx((-0.3, 0.3))
+  assert reset_base_params["velocity_range"]["roll"] == pytest.approx((-0.78, 0.78))
+  assert reset_base_params["velocity_range"]["pitch"] == pytest.approx((-0.78, 0.78))
+  assert reset_base_params["velocity_range"]["yaw"] == pytest.approx((-1.17, 1.17))
+
+  assert "randomize_terrain" in cfg.events
+  assert cfg.events["randomize_terrain"].mode == "reset"
+  assert cfg.terminations["fell_over"].params["limit_angle"] == pytest.approx(1.2)
+
+  robot_cfg = cfg.scene.entities["robot"]
+  assert robot_cfg.articulation is not None
+  assert all(isinstance(actuator_cfg, DelayedActuatorCfg) for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(actuator_cfg.delay_target == "position" for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(actuator_cfg.delay_min_lag == 1 for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(actuator_cfg.delay_max_lag == 2 for actuator_cfg in robot_cfg.articulation.actuators)
+
+
+def test_saya_12dof_delay_adds_velocity_target_only_when_ff_enabled() -> None:
+  cfg = load_env_cfg("Mjlab-Velocity-Flat-Saya-12DoF")
+  joint_pos_action = cfg.actions["joint_pos"]
+
+  assert joint_pos_action.velocity_feedforward_enable is False
+  joint_pos_action.velocity_feedforward_enable = True
+  _apply_saya_12dof_randomization_profile(cfg, aggressive=False)
+
+  robot_cfg = cfg.scene.entities["robot"]
+  assert robot_cfg.articulation is not None
+  assert all(isinstance(actuator_cfg, DelayedActuatorCfg) for actuator_cfg in robot_cfg.articulation.actuators)
+  assert all(
+    actuator_cfg.delay_target == ("position", "velocity")
+    for actuator_cfg in robot_cfg.articulation.actuators
+  )

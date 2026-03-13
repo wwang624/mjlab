@@ -25,6 +25,54 @@ class RslRlModelCfg:
 
 
 @dataclass
+class ResidualPolicyCfg:
+  """Configuration for residual post-training on top of a frozen base policy."""
+
+  enabled: bool = False
+  """Whether to enable residual post-training."""
+
+  base_checkpoint_path: str | None = None
+  """Checkpoint path for the frozen base actor used to generate base actions."""
+
+  base_obs_group: str = "base_actor"
+  """Observation group name used by the frozen base actor."""
+
+  residual_obs_group: str = "residual_actor"
+  """Observation group name used by the residual actor."""
+
+  action_scale: float = 0.25
+  """Scale applied to the residual actor output before adding the base action."""
+
+  include_base_action_in_actor_obs: bool = True
+  """Whether to append the current base action to residual actor observations."""
+
+  include_base_action_in_critic_obs: bool = True
+  """Whether to append the current base action to critic observations."""
+
+  actor: RslRlModelCfg = field(
+    default_factory=lambda: RslRlModelCfg(
+      hidden_dims=(512, 256, 128, 64),
+      activation="elu",
+      obs_normalization=True,
+      stochastic=True,
+      init_noise_std=0.05,
+    )
+  )
+  """Residual actor network config."""
+
+  critic: RslRlModelCfg = field(
+    default_factory=lambda: RslRlModelCfg(
+      hidden_dims=(512, 256, 128, 64),
+      activation="elu",
+      obs_normalization=True,
+      stochastic=False,
+      init_noise_std=1.0,
+    )
+  )
+  """Residual critic network config."""
+
+
+@dataclass
 class RslRlPpoAlgorithmCfg:
   """Config for the PPO algorithm."""
 
@@ -115,3 +163,5 @@ class RslRlOnPolicyRunnerCfg(RslRlBaseRunnerCfg):
   """The critic configuration."""
   algorithm: RslRlPpoAlgorithmCfg = field(default_factory=RslRlPpoAlgorithmCfg)
   """The algorithm configuration."""
+  residual: ResidualPolicyCfg = field(default_factory=ResidualPolicyCfg)
+  """Residual post-training configuration."""

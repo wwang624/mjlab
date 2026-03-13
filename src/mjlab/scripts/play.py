@@ -2,10 +2,12 @@
 
 import json
 import os
+import statistics
 import sys
+from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import torch
 import tyro
@@ -41,9 +43,210 @@ class PlayConfig:
   viewer: Literal["auto", "native", "viser"] = "auto"
   no_terminations: bool = False
   """Disable all termination conditions (useful for viewing motions with dummy agents)."""
+  residual_enabled: bool = False
+  residual_base_checkpoint_path: str | None = None
+  residual_action_scale: float | None = None
 
   # Internal flag used by demo script.
   _demo_mode: tyro.conf.Suppress[bool] = False
+
+
+def _as_float(value: Any) -> float | None:
+  if isinstance(value, torch.Tensor):
+    if value.numel() == 0:
+      return None
+    return float(value.mean().item())
+  if isinstance(value, (float, int)):
+    return float(value)
+  try:
+    return float(value)
+  except (TypeError, ValueError):
+    return None
+
+
+class _PlayStatsWrapper:
+  def __init__(self, env: RslRlVecEnvWrapper):
+    self.env = env
+    self.num_envs = env.num_envs
+    self.device = env.device
+    self._episode_steps = torch.zeros(self.num_envs, dtype=torch.long)
+    self._episode_lengths: list[int] = []
+    self._episode_reward_sum: dict[str, float] = defaultdict(float)
+    self._episode_reward_count: dict[str, int] = defaultdict(int)
+    self._metrics_sum: dict[str, float] = defaultdict(float)
+    self._metrics_count: dict[str, int] = defaultdict(int)
+    self._cmd_err_sum: dict[str, float] = defaultdict(float)
+    self._cmd_err_count = 0
+    self._total_steps = 0
+    self._has_stepped = False
+
+  @property
+  def cfg(self):
+    return self.env.cfg
+
+  @property
+  def unwrapped(self):
+    return self.env.unwrapped
+
+  def get_observations(self):
+    return self.env.get_observations()
+
+  def _record_episode_log(self, log: dict[str, Any] | None, count: int) -> None:
+    if not log or count <= 0:
+      return
+    for key, value in log.items():
+      if not key.startswith("Episode_Reward/"):
+        continue
+      val = _as_float(value)
+      if val is None:
+        continue
+      self._episode_reward_sum[key] += val * count
+      self._episode_reward_count[key] += count
+
+  def _record_metrics(self, log: dict[str, Any] | None) -> None:
+    if not log:
+      return
+    for key, value in log.items():
+      if not key.startswith("Metrics/"):
+        continue
+      val = _as_float(value)
+      if val is None:
+        continue
+      self._metrics_sum[key] += val
+      self._metrics_count[key] += 1
+
+  def _record_command_mae(self) -> None:
+    env = self.unwrapped
+    if not hasattr(env, "command_manager"):
+      return
+    command = env.command_manager.get_command("twist")
+    if command is None:
+      return
+    try:
+      asset = env.scene["robot"]
+    except Exception:
+      return
+    actual_lin = asset.data.root_link_lin_vel_b
+    actual_ang = asset.data.root_link_ang_vel_b
+    if actual_lin is None or actual_ang is None:
+      return
+    abs_err_lin = torch.abs(command[:, :2] - actual_lin[:, :2])
+    self._cmd_err_sum["lin_x"] += float(torch.mean(abs_err_lin[:, 0]).item())
+    self._cmd_err_sum["lin_y"] += float(torch.mean(abs_err_lin[:, 1]).item())
+    self._cmd_err_sum["lin_xy"] += float(torch.mean(abs_err_lin).item())
+    self._cmd_err_sum["ang_z"] += float(
+      torch.mean(torch.abs(command[:, 2] - actual_ang[:, 2])).item()
+    )
+    self._cmd_err_count += 1
+
+  def step(self, actions: torch.Tensor):
+    obs, rew, dones, extras = self.env.step(actions)
+    self._has_stepped = True
+    self._total_steps += 1
+    self._episode_steps += 1
+
+    if isinstance(dones, torch.Tensor):
+      done_envs = torch.nonzero(dones, as_tuple=False).squeeze(-1).cpu()
+      if done_envs.numel() > 0:
+        lengths = self._episode_steps[done_envs].tolist()
+        self._episode_lengths.extend(int(x) for x in lengths)
+        self._episode_steps[done_envs] = 0
+        log = extras.get("log") if isinstance(extras, dict) else None
+        self._record_episode_log(log, int(done_envs.numel()))
+
+    log = extras.get("log") if isinstance(extras, dict) else None
+    self._record_metrics(log)
+    self._record_command_mae()
+    return obs, rew, dones, extras
+
+  def reset(self):
+    active = self._episode_steps > 0
+    active_count = int(torch.count_nonzero(active).item())
+    if self._has_stepped and active_count > 0:
+      lengths = self._episode_steps[active].tolist()
+      self._episode_lengths.extend(int(x) for x in lengths)
+    obs, extras = self.env.reset()
+    if self._has_stepped and active_count > 0:
+      log = extras.get("log") if isinstance(extras, dict) else None
+      self._record_episode_log(log, active_count)
+      self._episode_steps.zero_()
+    self._has_stepped = False
+    return obs, extras
+
+  def close(self) -> None:
+    return self.env.close()
+
+  def _format_float(self, value: float) -> str:
+    return f"{value:.6f}"
+
+  def print_summary(self) -> None:
+    print("[INFO] Play summary:")
+    if self._total_steps == 0:
+      print("[INFO] No steps were executed.")
+      return
+    step_dt = getattr(self.unwrapped, "step_dt", None)
+    if step_dt is not None:
+      sim_time = self._total_steps * float(step_dt)
+      print(f"[INFO] Steps: {self._total_steps} | Sim time: {sim_time:.2f}s")
+    else:
+      print(f"[INFO] Steps: {self._total_steps}")
+
+    if self._episode_lengths:
+      total_eps = len(self._episode_lengths)
+      mean_len = statistics.mean(self._episode_lengths)
+      median_len = statistics.median(self._episode_lengths)
+      if step_dt is not None:
+        mean_s = mean_len * float(step_dt)
+        median_s = median_len * float(step_dt)
+        print(
+          "[INFO] Episodes: "
+          f"{total_eps} | "
+          f"Mean len: {mean_len:.1f} steps ({mean_s:.2f}s) | "
+          f"Median len: {median_len:.1f} steps ({median_s:.2f}s)"
+        )
+      else:
+        print(
+          "[INFO] Episodes: "
+          f"{total_eps} | "
+          f"Mean len: {mean_len:.1f} steps | "
+          f"Median len: {median_len:.1f} steps"
+        )
+    else:
+      print("[INFO] No completed episodes.")
+
+    if self._episode_reward_count:
+      print("[INFO] Episode_Reward (mean over episodes):")
+      for key in sorted(self._episode_reward_count.keys()):
+        count = self._episode_reward_count[key]
+        if count <= 0:
+          continue
+        mean_val = self._episode_reward_sum[key] / count
+        print(f"[INFO]   {key}: {self._format_float(mean_val)}")
+
+    if self._metrics_count:
+      print("[INFO] Metrics (mean over steps):")
+      for key in sorted(self._metrics_count.keys()):
+        count = self._metrics_count[key]
+        if count <= 0:
+          continue
+        mean_val = self._metrics_sum[key] / count
+        print(f"[INFO]   {key}: {self._format_float(mean_val)}")
+
+    if self._cmd_err_count > 0:
+      lin_x = self._cmd_err_sum["lin_x"] / self._cmd_err_count
+      lin_y = self._cmd_err_sum["lin_y"] / self._cmd_err_count
+      lin_xy = self._cmd_err_sum["lin_xy"] / self._cmd_err_count
+      ang_z = self._cmd_err_sum["ang_z"] / self._cmd_err_count
+      print("[INFO] Command vs actual velocity MAE (mean over steps):")
+      print(f"[INFO]   lin_x: {self._format_float(lin_x)}")
+      print(f"[INFO]   lin_y: {self._format_float(lin_y)}")
+      print(f"[INFO]   lin_xy: {self._format_float(lin_xy)}")
+      print(f"[INFO]   ang_z: {self._format_float(ang_z)}")
+    else:
+      print("[INFO] Command vs actual velocity MAE: not available.")
+
+  def __getattr__(self, name: str):
+    return getattr(self.env, name)
 
 
 def _load_log_entries(note_path: Path) -> list[dict[str, str]]:
@@ -109,6 +312,21 @@ def run_play(task_id: str, cfg: PlayConfig):
 
   env_cfg = load_env_cfg(task_id, play=True)
   agent_cfg = load_rl_cfg(task_id)
+
+  if cfg.residual_enabled:
+    agent_cfg.residual.enabled = True
+  if cfg.residual_base_checkpoint_path is not None:
+    agent_cfg.residual.base_checkpoint_path = cfg.residual_base_checkpoint_path
+  if cfg.residual_action_scale is not None:
+    agent_cfg.residual.action_scale = cfg.residual_action_scale
+  if agent_cfg.residual.enabled:
+    if "twist" not in env_cfg.commands:
+      raise ValueError(
+        "Residual play mode is currently supported only for velocity tasks."
+      )
+    from mjlab.tasks.velocity.rl.runner import configure_velocity_residual_env
+
+    configure_velocity_residual_env(env_cfg, agent_cfg.residual)
 
   DUMMY_MODE = cfg.agent in {"zero", "random"}
   TRAINED_MODE = not DUMMY_MODE
@@ -229,6 +447,7 @@ def run_play(task_id: str, cfg: PlayConfig):
     )
 
   env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+  env = _PlayStatsWrapper(env)
   if DUMMY_MODE:
     action_shape: tuple[int, ...] = env.unwrapped.action_space.shape
     if cfg.agent == "zero":
@@ -278,11 +497,18 @@ def run_play(task_id: str, cfg: PlayConfig):
     resolved_viewer = cfg.viewer
 
   if resolved_viewer == "native":
-    NativeMujocoViewer(env, policy).run()
+    viewer = NativeMujocoViewer(env, policy)
   elif resolved_viewer == "viser":
-    ViserPlayViewer(env, policy).run()
+    viewer = ViserPlayViewer(env, policy)
   else:
     raise RuntimeError(f"Unsupported viewer backend: {resolved_viewer}")
+
+  try:
+    viewer.run()
+  except KeyboardInterrupt:
+    print("[INFO] Play interrupted; printing summary.")
+  finally:
+    env.print_summary()
 
   env.close()
 
