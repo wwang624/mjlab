@@ -18,7 +18,7 @@ from mjlab.rl.exporter_utils import (
   attach_metadata_to_onnx,
   get_base_metadata,
 )
-from mjlab.rl.runner import MjlabOnPolicyRunner
+from mjlab.rl.runner import MjlabOnPolicyRunner, _migrate_actor_std_parameter
 from mjlab.tasks.velocity import mdp
 
 
@@ -139,7 +139,9 @@ def configure_velocity_residual_env(
 
 def _extract_actor_state_dict(checkpoint: dict) -> dict[str, torch.Tensor]:
   if "actor_state_dict" in checkpoint:
-    return checkpoint["actor_state_dict"]
+    actor_state_dict = dict(checkpoint["actor_state_dict"])
+    _migrate_actor_std_parameter(actor_state_dict)
+    return actor_state_dict
 
   if "model_state_dict" not in checkpoint:
     raise KeyError("Checkpoint is missing 'actor_state_dict' and legacy 'model_state_dict'.")
@@ -153,6 +155,7 @@ def _extract_actor_state_dict(checkpoint: dict) -> dict[str, torch.Tensor]:
       actor_state_dict[key.replace("actor_obs_normalizer.", "obs_normalizer.")] = value
     elif key in ["std", "log_std"]:
       actor_state_dict[key] = value
+  _migrate_actor_std_parameter(actor_state_dict)
   return actor_state_dict
 
 

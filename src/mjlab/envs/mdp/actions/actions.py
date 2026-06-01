@@ -142,8 +142,11 @@ class BaseAction(ActionTerm):
     """Target names for the controlled transmission."""
     return self._target_names
 
-  def process_actions(self, actions: torch.Tensor):
+  def process_actions(
+    self, actions: torch.Tensor, motion_offset: torch.Tensor | None = None
+  ):
     """Process raw actions by applying scale and offset."""
+    del motion_offset
     self._raw_actions[:] = actions
     self._processed_actions = self._raw_actions * self._scale + self._offset
 
@@ -179,6 +182,7 @@ class JointPositionVelocityFFActionCfg(BaseActionCfg):
   velocity_feedforward_ratio: float | dict[str, float] = 0.0
   velocity_feedforward_alpha: float = 1.0
   velocity_feedforward_clip: float | None = None
+  motion_offset_command_name: str | None = None
 
   def __post_init__(self):
     self.transmission_type = TransmissionType.JOINT
@@ -235,6 +239,7 @@ class JointPositionVelocityFFAction(BaseAction):
 
     if cfg.use_default_offset:
       self._offset = self._entity.data.default_joint_pos[:, self._target_ids].clone()
+    self._motion_offset_command_name = cfg.motion_offset_command_name
 
     self._ff_enable = bool(cfg.velocity_feedforward_enable)
     self._ff_alpha = float(cfg.velocity_feedforward_alpha)
@@ -247,6 +252,12 @@ class JointPositionVelocityFFAction(BaseAction):
     self._last_target_pos = default_pos.clone()
     self._target_vel_ff = torch.zeros_like(default_pos)
     self._joint_vel_target = torch.zeros_like(default_pos)
+    self._needs_ff_reset = torch.full(
+      (self.num_envs,),
+      self._motion_offset_command_name is not None,
+      dtype=torch.bool,
+      device=self.device,
+    )
 
   def _build_ratio(self, ratio_cfg: float | dict[str, float]) -> torch.Tensor | float:
     if isinstance(ratio_cfg, (float, int)):
@@ -268,11 +279,35 @@ class JointPositionVelocityFFAction(BaseAction):
       "Supported types are float and dict."
     )
 
-  def process_actions(self, actions: torch.Tensor):
+  def _resolve_offset(self, motion_offset: torch.Tensor | None) -> torch.Tensor | float:
+    if self._motion_offset_command_name is None:
+      return self._offset
+    if motion_offset is None:
+      command = self._env.command_manager.get_term(self._motion_offset_command_name)
+      motion_offset = command.joint_pos_next
+    if motion_offset.shape[-1] != self._entity.data.joint_pos.shape[-1]:
+      raise ValueError(
+        "Motion offset joint dimension does not match robot joints: "
+        f"{motion_offset.shape[-1]} != {self._entity.data.joint_pos.shape[-1]}."
+      )
+    return motion_offset[:, self._target_ids]
+
+  def process_actions(
+    self, actions: torch.Tensor, motion_offset: torch.Tensor | None = None
+  ):
     self._raw_actions[:] = actions
-    self._processed_actions = self._raw_actions * self._scale + self._offset
+    self._processed_actions = (
+      self._raw_actions * self._scale + self._resolve_offset(motion_offset)
+    )
 
     if self._ff_enable:
+      if self._motion_offset_command_name is not None and torch.any(
+        self._needs_ff_reset
+      ):
+        self._last_target_pos[self._needs_ff_reset] = self._processed_actions[
+          self._needs_ff_reset
+        ]
+        self._needs_ff_reset[:] = False
       target_joint_vel = (
         self._processed_actions - self._last_target_pos
       ) / self._env.step_dt
@@ -308,6 +343,7 @@ class JointPositionVelocityFFAction(BaseAction):
     self._last_target_pos[env_ids] = default_pos[env_ids]
     self._target_vel_ff[env_ids] = 0.0
     self._joint_vel_target[env_ids] = 0.0
+    self._needs_ff_reset[env_ids] = True
 
 class JointVelocityAction(BaseAction):
   """Control joints via velocity targets."""

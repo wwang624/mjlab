@@ -4,7 +4,8 @@ import pytest
 
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg
-from mjlab.tasks.registry import list_tasks, load_env_cfg
+from mjlab.rl import RslRlOnPolicyRunnerCfg
+from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg
 
 
 @pytest.fixture(scope="module")
@@ -142,3 +143,16 @@ def test_play_mode_disables_push_robot(all_task_ids: list[str]) -> None:
     assert "push_robot" not in cfg.events, (
       f"Play mode task {task_id} has push_robot event, expected it to be removed"
     )
+
+
+def test_stochastic_actors_use_log_std(all_task_ids: list[str]) -> None:
+  """Stochastic actors should parameterize std in log-space to keep it positive."""
+  for task_id in all_task_ids:
+    cfg = load_rl_cfg(task_id)
+    assert isinstance(cfg, RslRlOnPolicyRunnerCfg), (
+      f"Task {task_id} did not return RslRlOnPolicyRunnerCfg"
+    )
+    if cfg.actor.stochastic:
+      assert cfg.actor.noise_std_type == "log", (
+        f"Task {task_id} actor noise_std_type={cfg.actor.noise_std_type!r}, expected 'log'"
+      )

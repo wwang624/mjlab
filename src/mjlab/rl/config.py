@@ -16,8 +16,13 @@ class RslRlModelCfg:
   """Whether to normalize the observations. Default is False."""
   init_noise_std: float = 1.0
   """The initial noise standard deviation."""
-  noise_std_type: Literal["scalar", "log"] = "scalar"
-  """The type of noise standard deviation."""
+  noise_std_type: Literal["scalar", "log"] = "log"
+  """The type of noise standard deviation.
+
+  ``"log"`` keeps the effective standard deviation strictly positive during
+  optimization because ``rsl_rl`` exponentiates the learned parameter before
+  constructing the Gaussian action distribution.
+  """
   stochastic: bool = False
   """Whether the model output is stochastic."""
   class_name: str = "MLPModel"

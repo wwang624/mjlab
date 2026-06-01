@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -64,6 +65,84 @@ def _as_float(value: Any) -> float | None:
     return None
 
 
+class _ReferenceJointOverridePolicy:
+  """Overwrite selected joint actions with the current tracking reference."""
+
+  def __init__(
+    self,
+    base_policy,
+    env: "_PlayStatsWrapper",
+    joint_name_patterns: tuple[str, ...],
+  ) -> None:
+    self._base_policy = base_policy
+    self._env = env
+
+    action_term = env.unwrapped.action_manager.get_term("joint_pos")
+    target_names = list(action_term.target_names)
+    action_indices = [
+      idx
+      for idx, name in enumerate(target_names)
+      if any(re.fullmatch(pattern, name) for pattern in joint_name_patterns)
+    ]
+    if not action_indices:
+      raise ValueError(
+        "No joint action targets matched the requested override patterns: "
+        f"{joint_name_patterns}"
+      )
+
+    self._action_indices = torch.tensor(
+      action_indices, dtype=torch.long, device=env.unwrapped.device
+    )
+    self._joint_ids = action_term.target_ids[self._action_indices]
+    self._command = env.unwrapped.command_manager.get_term("motion")
+    self._action_term = action_term
+    self._offset = action_term.offset
+    self._scale = action_term.scale
+
+  def _resolve_offset(self) -> torch.Tensor | float:
+    if hasattr(self._action_term, "_resolve_offset"):
+      offset = self._action_term._resolve_offset(None)
+    else:
+      offset = self._offset
+    if isinstance(offset, torch.Tensor):
+      return offset[:, self._action_indices]
+    return offset
+
+  def __call__(self, obs) -> torch.Tensor:
+    actions = self._base_policy(obs)
+    ref_joint_pos = self._command.joint_pos[:, self._joint_ids]
+
+    if isinstance(self._scale, torch.Tensor):
+      scale = self._scale[:, self._action_indices]
+    else:
+      scale = self._scale
+
+    ref_actions = (ref_joint_pos - self._resolve_offset()) / scale
+    actions = actions.clone()
+    actions[:, self._action_indices] = ref_actions.to(actions.device)
+    return actions
+
+
+def _maybe_wrap_saya_wrist_reference_policy(
+  task_id: str,
+  env: "_PlayStatsWrapper",
+  policy,
+):
+  if "Mjlab-Tracking-Flat-Saya-29DoF" not in task_id:
+    return policy
+  if "WBC-Obs" in task_id:
+    print("[INFO] Saya 29DoF WBC-Obs play mode: wrist reference override disabled.")
+    return policy
+
+  wrist_patterns = (
+    r".*_wrist_roll_joint",
+    r".*_wrist_yaw_joint",
+    r".*_wrist_pitch_joint",
+  )
+  print("[INFO] Saya 29DoF play mode: overriding wrist joints from motion reference.")
+  return _ReferenceJointOverridePolicy(policy, env, wrist_patterns)
+
+
 class _PlayStatsWrapper:
   def __init__(self, env: RslRlVecEnvWrapper):
     self.env = env
@@ -118,6 +197,8 @@ class _PlayStatsWrapper:
   def _record_command_mae(self) -> None:
     env = self.unwrapped
     if not hasattr(env, "command_manager"):
+      return
+    if "twist" not in env.command_manager.active_terms:
       return
     command = env.command_manager.get_command("twist")
     if command is None:
@@ -487,6 +568,8 @@ def run_play(task_id: str, cfg: PlayConfig):
         print(f"[INFO]: Exported ONNX to {onnx_path}")
       else:
         print("[WARN]: Runner does not support ONNX export; skipping.")
+
+  policy = _maybe_wrap_saya_wrist_reference_policy(task_id, env, policy)
 
   # Handle "auto" viewer selection.
   if cfg.viewer == "auto":

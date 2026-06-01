@@ -54,7 +54,9 @@ class ActionTerm(ManagerTermBase):
     raise NotImplementedError
 
   @abc.abstractmethod
-  def process_actions(self, actions: torch.Tensor) -> None:
+  def process_actions(
+    self, actions: torch.Tensor, motion_offset: torch.Tensor | None = None
+  ) -> None:
     raise NotImplementedError
 
   @abc.abstractmethod
@@ -142,7 +144,9 @@ class ActionManager(ManagerBase):
       term.reset(env_ids=env_ids)
     return {}
 
-  def process_action(self, action: torch.Tensor) -> None:
+  def process_action(
+    self, action: torch.Tensor, motion_offset: torch.Tensor | None = None
+  ) -> None:
     if self.total_action_dim != action.shape[1]:
       raise ValueError(
         f"Invalid action shape, expected: {self.total_action_dim}, received: {action.shape[1]}."
@@ -154,7 +158,7 @@ class ActionManager(ManagerBase):
     idx = 0
     for term in self._terms.values():
       term_actions = action[:, idx : idx + term.action_dim]
-      term.process_actions(term_actions)
+      term.process_actions(term_actions, motion_offset=motion_offset)
       idx += term.action_dim
 
   def apply_action(self) -> None:

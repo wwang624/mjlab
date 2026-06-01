@@ -6,6 +6,22 @@ from rsl_rl.runners import OnPolicyRunner
 from mjlab.rl.vecenv_wrapper import RslRlVecEnvWrapper
 
 
+def _migrate_actor_std_parameter(
+  actor_state_dict: dict, target_noise_std_type: str = "log"
+) -> None:
+  """Migrate actor std parameters to match the current actor configuration."""
+  if target_noise_std_type == "log":
+    if "std" in actor_state_dict and "log_std" not in actor_state_dict:
+      std = actor_state_dict.pop("std")
+      actor_state_dict["log_std"] = torch.log(torch.clamp(std, min=1e-8))
+  elif target_noise_std_type == "scalar":
+    if "log_std" in actor_state_dict and "std" not in actor_state_dict:
+      log_std = actor_state_dict.pop("log_std")
+      actor_state_dict["std"] = torch.exp(log_std)
+  else:
+    raise ValueError(f"Unknown noise_std_type: {target_noise_std_type!r}")
+
+
 class MjlabOnPolicyRunner(OnPolicyRunner):
   """Base runner that persists environment state across checkpoints."""
 
@@ -77,6 +93,12 @@ class MjlabOnPolicyRunner(OnPolicyRunner):
 
       loaded_dict["actor_state_dict"] = actor_state_dict
       loaded_dict["critic_state_dict"] = critic_state_dict
+
+    actor_noise_std_type = getattr(self.alg.actor, "noise_std_type", "log")
+    _migrate_actor_std_parameter(
+      loaded_dict["actor_state_dict"],
+      target_noise_std_type=actor_noise_std_type,
+    )
 
     load_iteration = self.alg.load(loaded_dict, load_cfg, strict)
     if load_iteration:

@@ -332,6 +332,9 @@ class ManagerBasedRlEnv:
     self.clear_residual_base_action_cache()
     self.scene.write_data_to_sim()
     self.sim.forward()
+    for term in getattr(self.command_manager, "_terms", {}).values():
+      if hasattr(term, "_update_relative_body_targets"):
+        term._update_relative_body_targets()
     self.obs_buf = self.observation_manager.compute(update_history=True)
     return self.obs_buf, self.extras
 
@@ -479,6 +482,10 @@ class ManagerBasedRlEnv:
     # one-substep staleness left by mj_step; for reset envs it picks up
     # the freshly written reset state.
     self.sim.forward()
+    if len(reset_env_ids) > 0:
+      for term in getattr(self.command_manager, "_terms", {}).values():
+        if hasattr(term, "_update_relative_body_targets"):
+          term._update_relative_body_targets()
 
     self.command_manager.compute(dt=self.step_dt)
 

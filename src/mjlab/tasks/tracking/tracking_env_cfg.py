@@ -206,6 +206,22 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
         "shared_random": True,  # All foot geoms share the same friction.
       },
     ),
+    # "joint_offset": EventTermCfg(
+    #   mode="startup",
+    #   func=mdp.randomize_field,
+    #   domain_randomization=True,
+    #   params={
+    #     "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
+    #     "field": "qpos0",
+    #     "ranges": (-0.01, 0.01),
+    #     "operation": "add",
+    #   },
+    # ),
+    # "sync_actuator_delays": EventTermCfg(
+    #   mode="reset",
+    #   func=mdp.sync_actuator_delays,
+    #   params={"lag_range": (0, 3)},
+    # ),
   }
 
   ##
@@ -254,6 +270,14 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
       weight=-10.0,
       params={"sensor_name": "self_collision"},
     ),
+    
+    "foot_height": RewardTermCfg(
+      func=mdp.feet_height,
+      weight=-40.0,  #-70.0
+      params={"command_name": "motion", "body_names": ("left_ankle_roll_link", "right_ankle_roll_link")}
+    ),
+
+    
   }
 
   ##
@@ -264,7 +288,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
     "time_out": TerminationTermCfg(func=mdp.time_out, time_out=True),
     "anchor_pos": TerminationTermCfg(
       func=mdp.bad_anchor_pos_z_only,
-      params={"command_name": "motion", "threshold": 0.25},
+      params={"command_name": "motion", "threshold": 0.25},   # 0.25
     ),
     "anchor_ori": TerminationTermCfg(
       func=mdp.bad_anchor_ori,
@@ -302,7 +326,7 @@ def make_tracking_env_cfg() -> ManagerBasedRlEnvCfg:
       body_name="",  # Set per-robot.
       distance=3.0,
       elevation=-5.0,
-      azimuth=90.0,
+      azimuth=0.0,
     ),
     sim=SimulationCfg(
       nconmax=35,

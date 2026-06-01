@@ -30,7 +30,7 @@ class TrainConfig:
   data_save_name: str = "motion_capture"
   registry_name: str | None = None
   video: bool = True
-  video_length: int = 200
+  video_length: int = 2000
   video_interval: int = 2000
   enable_nan_guard: bool = False
   torchrunx_log_dir: str | None = None

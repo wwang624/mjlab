@@ -27,6 +27,14 @@ if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
 
 _DESIRED_FRAME_COLORS = ((1.0, 0.5, 0.5), (0.5, 1.0, 0.5), (0.5, 0.5, 1.0))
+_DEFAULT_CONTACT_NAMES = (
+  "left_hand",
+  "right_hand",
+  "left_foot",
+  "right_foot",
+  "left_knee",
+  "right_knee",
+)
 
 
 class MotionLoader:
@@ -54,6 +62,34 @@ class MotionLoader:
     self.body_lin_vel_w = self._body_lin_vel_w[:, self._body_indexes]
     self.body_ang_vel_w = self._body_ang_vel_w[:, self._body_indexes]
     self.time_step_total = self.joint_pos.shape[0]
+    if "ref_contact_names" in data:
+      self.ref_contact_names = tuple(str(name) for name in data["ref_contact_names"])
+    else:
+      self.ref_contact_names = _DEFAULT_CONTACT_NAMES
+    if "ref_contact_mask" in data:
+      ref_contact_mask = np.asarray(data["ref_contact_mask"], dtype=np.float32)
+      if ref_contact_mask.shape[0] != self.time_step_total:
+        raise ValueError(
+          "ref_contact_mask frame count does not match motion: "
+          f"{ref_contact_mask.shape[0]} != {self.time_step_total}"
+        )
+      if ref_contact_mask.ndim != 2:
+        raise ValueError(
+          "ref_contact_mask must have shape [num_frames, num_contacts], got "
+          f"{ref_contact_mask.shape}"
+        )
+      if ref_contact_mask.shape[1] != len(self.ref_contact_names):
+        raise ValueError(
+          "ref_contact_mask contact count does not match ref_contact_names: "
+          f"{ref_contact_mask.shape[1]} != {len(self.ref_contact_names)}"
+        )
+    else:
+      ref_contact_mask = np.zeros(
+        (self.time_step_total, len(self.ref_contact_names)), dtype=np.float32
+      )
+    self.ref_contact_mask = torch.tensor(
+      ref_contact_mask, dtype=torch.float32, device=device
+    )
 
 
 class MotionCommand(CommandTerm):
@@ -140,6 +176,12 @@ class MotionCommand(CommandTerm):
     return self.motion.joint_pos[self.time_steps]
 
   @property
+  def joint_pos_next(self) -> torch.Tensor:
+    max_time_idx = self.motion.time_step_total - 1
+    next_time_steps = torch.clamp(self.time_steps + 1, 0, max_time_idx)
+    return self.motion.joint_pos[next_time_steps]
+
+  @property
   def joint_vel(self) -> torch.Tensor:
     return self.motion.joint_vel[self.time_steps]
 
@@ -160,6 +202,10 @@ class MotionCommand(CommandTerm):
   @property
   def body_ang_vel_w(self) -> torch.Tensor:
     return self.motion.body_ang_vel_w[self.time_steps]
+
+  @property
+  def ref_contact_mask(self) -> torch.Tensor:
+    return self.motion.ref_contact_mask[self.time_steps]
 
   @property
   def anchor_pos_w(self) -> torch.Tensor:
@@ -387,12 +433,7 @@ class MotionCommand(CommandTerm):
 
     self.robot.clear_state(env_ids=env_ids)
 
-  def _update_command(self):
-    self.time_steps += 1
-    env_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
-    if env_ids.numel() > 0:
-      self._resample_command(env_ids)
-
+  def _update_relative_body_targets(self):
     anchor_pos_w_repeat = self.anchor_pos_w[:, None, :].repeat(
       1, len(self.cfg.body_names), 1
     )
@@ -416,6 +457,14 @@ class MotionCommand(CommandTerm):
     self.body_pos_relative_w = delta_pos_w + quat_apply(
       delta_ori_w, self.body_pos_w - anchor_pos_w_repeat
     )
+
+  def _update_command(self):
+    self.time_steps += 1
+    env_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
+    if env_ids.numel() > 0:
+      self._resample_command(env_ids)
+
+    self._update_relative_body_targets()
 
     if self.cfg.sampling_mode == "adaptive":
       self.bin_failed_count = (

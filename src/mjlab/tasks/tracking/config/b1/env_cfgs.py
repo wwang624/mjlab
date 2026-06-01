@@ -79,7 +79,8 @@ def b1_flat_tracking_env_cfg(
 
   # Modify observations if we don't have state estimation.
   if not has_state_estimation:
-    cfg.rewards["self_collisions"].weight = 0.0
+    if "self_collisions" in cfg.rewards:
+      cfg.rewards["self_collisions"].weight = 0.0
     new_policy_terms = {
       k: v
       for k, v in cfg.observations["actor"].terms.items()

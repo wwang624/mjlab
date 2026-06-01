@@ -53,6 +53,23 @@ def bad_anchor_ori(
   ).abs() > threshold
 
 
+def bad_anchor_projected_gravity(
+  env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg, command_name: str, threshold: float
+) -> torch.Tensor:
+  """Terminate when robot anchor gravity projection drifts from reference motion."""
+  asset: Entity = env.scene[asset_cfg.name]
+  command = cast(MotionCommand, env.command_manager.get_term(command_name))
+  motion_projected_gravity_b = quat_apply_inverse(
+    command.anchor_quat_w, asset.data.gravity_vec_w
+  )
+  robot_projected_gravity_b = quat_apply_inverse(
+    command.robot_anchor_quat_w, asset.data.gravity_vec_w
+  )
+  return (
+    motion_projected_gravity_b[:, 2] - robot_projected_gravity_b[:, 2]
+  ).abs() > threshold
+
+
 def bad_motion_body_pos(
   env: ManagerBasedRlEnv,
   command_name: str,
